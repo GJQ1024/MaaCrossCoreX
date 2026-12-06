@@ -1,4 +1,7 @@
-<!-- markdownlint-disable MD041 -->
+<!-- markdownlint-disable MD033 MD041 -->
+<p align="center">
+  <img alt="LOGO" src="./docs/img/logo.png" width="256" />
+</p>
 
 <div align="center">
 
@@ -26,8 +29,8 @@
 
 ## 使用方式
 
-0. 从 [Releases](https://github.com/GJQ1024/MaaCrossCoreX/releases) 下载 Windows 完整包（当前正式版为 **v1.0.11**，以 Releases 最新 tag 为准）：
-   `MaaCrossCoreX-win-x64-v1.0.11.zip`
+0. 从 [Releases](https://github.com/GJQ1024/MaaCrossCoreX/releases) 下载 Windows 完整包（当前正式版为 **v1.0.12**，以 Releases 最新 tag 为准）：
+   `MaaCrossCoreX-win-x64-v1.0.12.zip`
    **解压即用，无需再手动合并壳**：包内已内置 MFAAvalonia / MaaCrossCoreX 桌面壳、便携 Python（`python/`）、离线依赖（`deps/`）与完整资源。
    Releases 同时提供独立资源热更新包（`resource-pack-latest`）与全场景应用内原地升级 / 增量补丁包（`update-manifest.json`，支持 v1.0.10+ 壳在设置页一键检查更新与原地升级，并自动保护本地 `config/` 配置与统计数据）。
 1. 解压压缩包（勿直接解压到盘符根目录如 `E:\`，请放入子文件夹如 `E:\MaaCrossCoreX\`）。
@@ -90,7 +93,7 @@
 * [x] Agent：商店购买、基建、芯片、角斗场、活动、主线刷取、历战试炼、末日战线、邮箱领取、多账号切换、诊断导出
 * [x] MuMu pretask（`ensure_mumu.py` / `shutdown_mumu.py`）：按 `android_id` 认设备、不写死端口；0 台或 ≥2 台时停止而不自动挑选
 * [x] 启动前预检：设备绑定（`scripts/shell_device_binding.py`）+ 横屏校验（`scripts/pretask_landscape.py`）
-* [x] Windows 含壳完整包（`MaaCrossCoreX-win-x64-v1.0.11.zip`）+ 全场景应用内原地升级（`update-manifest.json`）+ 资源热更新包（`resource-pack-latest`）
+* [x] Windows 含壳完整包（`MaaCrossCoreX-win-x64-v1.0.12.zip`）+ 全场景应用内原地升级（`update-manifest.json`）+ 资源热更新包（`resource-pack-latest`）
 * [x] 任务记忆与 5 项资源统计（`agent/task_memory.py`、`agent/resource_stats.py`，按 UID 分文件写在 `config/` 下，本机生成）
 
 ## 待开发功能
@@ -110,10 +113,10 @@
 
 ```powershell
 # 模式 A：资源包（不含壳）
-python tools/install.py v1.0.11 win x86_64
+python tools/install.py v1.0.12 win x86_64
 
 # 模式 B：含壳完整包（按 GPL-3.0 分发）
-python tools/install.py v1.0.11 win x86_64 --with-shell --mfa-dir <壳目录>
+python tools/install.py v1.0.12 win x86_64 --with-shell --mfa-dir <壳目录>
 
 # 生成增量补丁与 update-manifest.json
 python tools/release/build_release_assets.py --help
