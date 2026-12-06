@@ -1,0 +1,154 @@
+{
+    "历战试炼_编队换人_流程": {
+        "recognition": "DirectHit",
+        "next": [
+            "历战试炼_编队_已在编队页",
+            "历战试炼_编队_已在编队页_竖排",
+            "历战试炼_编队_点开自动设置",
+            "历战试炼_编队_锚点缺失留痕"
+        ]
+    },
+    "历战试炼_编队_已在编队页": {
+        "recognition": "OCR",
+        "expected": [
+            "清空队伍"
+        ],
+        "roi": [
+            47,
+            544,
+            87,
+            80
+        ],
+        "threshold": 0.7,
+        "action": "DoNothing",
+        "next": [
+            "历战试炼_编队换人"
+        ]
+    },
+    "历战试炼_编队_已在编队页_竖排": {
+        "recognition": "OCR",
+        "expected": [
+            "此面向敌"
+        ],
+        "roi": [
+            650,
+            320,
+            60,
+            140
+        ],
+        "threshold": 0.7,
+        "action": "DoNothing",
+        "next": [
+            "历战试炼_编队换人"
+        ]
+    },
+    "历战试炼_编队_点开自动设置": {
+        "recognition": "OCR",
+        "expected": [
+            "自动设置"
+        ],
+        "roi": [
+            1052,
+            370,
+            100,
+            46
+        ],
+        "threshold": 0.7,
+        "action": "Click",
+        "post_delay": 1500,
+        "next": [
+            "历战试炼_编队_确认九宫格",
+            "历战试炼_编队_确认九宫格_竖排",
+            "历战试炼_编队_重试点开",
+            "历战试炼_编队_锚点缺失留痕"
+        ]
+    },
+    "历战试炼_编队_确认九宫格": {
+        "recognition": "OCR",
+        "expected": [
+            "清空队伍"
+        ],
+        "roi": [
+            47,
+            544,
+            87,
+            80
+        ],
+        "threshold": 0.7,
+        "pre_wait_freezes": {
+            "time": 1500,
+            "threshold": 0.95
+        },
+        "action": "DoNothing",
+        "next": [
+            "历战试炼_编队换人"
+        ]
+    },
+    "历战试炼_编队_确认九宫格_竖排": {
+        "recognition": "OCR",
+        "expected": [
+            "此面向敌"
+        ],
+        "roi": [
+            650,
+            320,
+            60,
+            140
+        ],
+        "threshold": 0.7,
+        "pre_wait_freezes": {
+            "time": 1500,
+            "threshold": 0.95
+        },
+        "action": "DoNothing",
+        "next": [
+            "历战试炼_编队换人"
+        ]
+    },
+    "历战试炼_编队_重试点开": {
+        "recognition": "OCR",
+        "expected": [
+            "自动设置"
+        ],
+        "roi": [
+            1052,
+            370,
+            100,
+            46
+        ],
+        "threshold": 0.7,
+        "action": "Click",
+        "post_delay": 1500,
+        "next": [
+            "历战试炼_编队_确认九宫格",
+            "历战试炼_编队_确认九宫格_竖排",
+            "历战试炼_编队_锚点缺失留痕"
+        ]
+    },
+    "历战试炼_编队换人": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "lastwar_team",
+        "custom_action_param": {
+            "faction": "",
+            "cells": [],
+            "need": 2
+        },
+        "next": []
+    },
+    "历战试炼_编队_退出回队伍页": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "jdc_team_back",
+        "next": []
+    },
+    "历战试炼_编队_锚点缺失留痕": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "task_skip",
+        "custom_action_param": {
+            "reason": "历战试炼编队换人：认不到编队页锚点（清空队伍/此面向敌），入口「自动设置」为推断未实机，已中止且未点击任何格子"
+        },
+        "next": []
+    }
+}

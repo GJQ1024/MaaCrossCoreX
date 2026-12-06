@@ -4,12 +4,15 @@
 from pathlib import Path
 import copy
 import json
+import os
 import sys
 
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "agent"))
+# 红测入口：把 MCC_CHIP_LOGIC_AGENT_DIR 指向改前备份可复现失败
+AGENT_DIR = Path(os.environ.get("MCC_CHIP_LOGIC_AGENT_DIR") or (ROOT / "agent"))
+sys.path.insert(0, str(AGENT_DIR))
 
 from chip_filter_flow import (  # noqa: E402
     ChipFilterFlow,
@@ -33,6 +36,7 @@ from chip_domain import (  # noqa: E402
     validate_chip_detail,
 )
 from chip_recognition import classify_lock_scores  # noqa: E402
+import chip_build_select  # noqa: E402
 
 
 def test_decompose_selected_count_keeps_fraction_boundary():
@@ -103,6 +107,11 @@ def test_detail_level_cluster_handles_real_level_one_ocr_split():
     assert parse_detail_level_cluster(["等级.", "+"]) == 1
     assert parse_detail_level_cluster(["等级。2", "④"]) == 2
     assert parse_detail_level_cluster(["等级."]) is None
+    # P-215：真机 0015_120258.png 第三行 OCR 文本为「等级.1（」，括号粘在尾部
+    assert parse_detail_level_cluster(["等级.1（", "④"]) == 1
+    assert parse_detail_level_cluster(["等级.2（"]) == 2
+    assert parse_detail_level_cluster(["等级.1）"]) == 1
+    assert parse_detail_level_cluster(["等级.", "（"]) is None
 
 
 def test_saved_plan_match_logic():
@@ -513,6 +522,219 @@ def test_detail_lock_visual_distinguishes_closed_and_open_shackle():
     opened[195:211, 1193:1222] = 255
     opened[185:195, 1210:1217] = 0
     assert ChipFilterFlow._read_detail_lock_visual(opened, point) is False
+
+
+
+def _patch_path_click():
+    """拦截获取途径的坐标点击，返回 (点击记录, 还原函数)。"""
+    clicks = []
+    original = chip_build_select._click_point
+
+    def fake(context, point, label, attempts=3):
+        clicks.append((label, tuple(point)))
+        return True
+
+    chip_build_select._click_point = fake
+    return clicks, lambda: setattr(chip_build_select, "_click_point", original)
+
+
+def test_chip_path_all_never_clicks():
+    """获取途径=全部（默认/空串）不点坐标：重置态本身就是全部。"""
+    assert chip_build_select.collect_path({}) == "全部"
+    assert chip_build_select.collect_path({"path": ""}) == "全部"
+    assert chip_build_select.collect_path({"path": "  "}) == "全部"
+    clicks, restore = _patch_path_click()
+    try:
+        assert chip_build_select._apply_filters(None, "全部", "全部", "全部") is True
+        assert chip_build_select._apply_filters(None, "全部", "全部", "全部", "全部") is True
+        assert clicks == []
+    finally:
+        restore()
+
+
+def test_chip_path_points_clicked():
+    """芯片嵌合 / 其他途径 点各自分区内的实测坐标（1280x720）。"""
+    clicks, restore = _patch_path_click()
+    try:
+        assert chip_build_select._apply_filters(None, "全部", "全部", "全部", "芯片嵌合") is True
+        assert clicks == [("获取途径 芯片嵌合", (469, 507))]
+        clicks.clear()
+        assert chip_build_select._apply_filters(None, "全部", "全部", "全部", "其他途径") is True
+        assert clicks == [("获取途径 其他途径", (640, 508))]
+    finally:
+        restore()
+
+
+def test_chip_path_unknown_fails_closed():
+    """未知获取途径：报错并返回 False，绝不猜坐标。"""
+    clicks, restore = _patch_path_click()
+    try:
+        assert chip_build_select._apply_filters(None, "全部", "全部", "全部", "远古途径") is False
+        assert clicks == []
+        # 全部以外的值必须命中 PATH_POINTS，界面只认这两个
+        assert set(chip_build_select.PATH_POINTS) == {"芯片嵌合", "其他途径"}
+    finally:
+        restore()
+
+class _FakeClickOp:
+    def wait(self):
+        return None
+
+
+class _FakeController:
+    def __init__(self):
+        self.clicks = []
+
+    def post_click(self, x, y):
+        self.clicks.append((int(x), int(y)))
+        return _FakeClickOp()
+
+
+def _fake_context():
+    controller = _FakeController()
+    tasker = type("Tasker", (), {"controller": controller})()
+    return type("Ctx", (), {"tasker": tasker})(), controller
+
+
+def _patch_panel_for_entry_test(states, dump_sink=None, ocr_items=None):
+    """拦截截图/OCR/面板判据/延时；states 依序消费 False=未开 True=已开。"""
+    saved = (
+        chip_build_select._shot,
+        chip_build_select._ocr,
+        chip_build_select._panel_open,
+        chip_build_select.time.sleep,
+        chip_build_select._dump_frame,
+    )
+    chips = {"states": list(states)}
+    ocr = list(ocr_items or [])
+
+    def fake_panel_open(_context):
+        if chips["states"]:
+            return chips["states"].pop(0)
+        return False
+
+    def fake_ocr(_context, _image, roi):
+        if list(roi) == list(chip_build_select.WAREHOUSE_FILTER_ROI):
+            return [(text, list(box)) for text, box in ocr]
+        return []
+
+    def fake_dump(_image, name):
+        if dump_sink is not None:
+            dump_sink.append(name)
+        return None
+
+    chip_build_select._shot = lambda _context: object()
+    chip_build_select._ocr = fake_ocr
+    chip_build_select._panel_open = fake_panel_open
+    chip_build_select.time.sleep = lambda _seconds: None
+    chip_build_select._dump_frame = fake_dump
+
+    def restore():
+        (
+            chip_build_select._shot,
+            chip_build_select._ocr,
+            chip_build_select._panel_open,
+            chip_build_select.time.sleep,
+            chip_build_select._dump_frame,
+        ) = saved
+
+    return restore
+
+
+def test_warehouse_filter_entry_roi_covers_top_bar_button():
+    """仓库页顶栏「筛选」入口用 ROI 认字后再点：ROI 必须覆盖 (533,35,48,25) 按钮框。"""
+    roi = chip_build_select.WAREHOUSE_FILTER_ROI
+    assert len(roi) == 4
+    assert roi[0] <= 533 and roi[1] <= 35
+    assert roi[0] + roi[2] >= 581 and roi[1] + roi[3] >= 60
+
+
+def test_open_panel_clicks_recognized_entry_and_requires_title():
+    """先 OCR 认到「筛选」，再点它的中心；点完必须认到「筛选范围」。"""
+    context, controller = _fake_context()
+    restore = _patch_panel_for_entry_test(
+        [False, True], ocr_items=[("筛选", [533, 35, 48, 25])]
+    )
+    try:
+        assert chip_build_select._open_panel(context) is True
+    finally:
+        restore()
+    assert controller.clicks == [(557, 47)]
+
+
+def test_open_panel_never_clicks_when_entry_unrecognized():
+    """OCR 认不到「筛选」时一次都不点，留帧 + 返回 False（不许盲点）。"""
+    context, controller = _fake_context()
+    dumped = []
+    restore = _patch_panel_for_entry_test([False], dumped, ocr_items=[])
+    try:
+        assert chip_build_select._open_panel(context) is False
+    finally:
+        restore()
+    assert controller.clicks == []
+    assert dumped == ["chip_filter_entry_not_found.png"]
+
+
+def test_open_panel_fails_closed_when_title_never_appears():
+    """认到「筛选」也点了，但始终认不到「筛选范围」：返回 False、留取证帧。"""
+    context, controller = _fake_context()
+    dumped = []
+    restore = _patch_panel_for_entry_test(
+        [False, False, False, False, False], dumped, ocr_items=[("筛选", [533, 35, 48, 25])]
+    )
+    try:
+        assert chip_build_select._open_panel(context) is False
+    finally:
+        restore()
+    assert controller.clicks == [(557, 47)] * 4
+    assert dumped == ["chip_filter_entry_not_found.png"]
+
+
+def test_click_point_fails_closed_when_state_unreadable():
+    """拿不到选中态时返回 False 并留帧，不许把「点了」当「生效」。"""
+    context, controller = _fake_context()
+    dumped = []
+    saved = (
+        chip_build_select._stable_state,
+        chip_build_select._shot,
+        chip_build_select._dump_frame,
+        chip_build_select.time.sleep,
+    )
+    chip_build_select._stable_state = lambda _context, _box, tries=8, interval=0.4: None
+    chip_build_select._shot = lambda _context: object()
+    chip_build_select._dump_frame = lambda _image, name: dumped.append(name)
+    chip_build_select.time.sleep = lambda _seconds: None
+    try:
+        assert chip_build_select._click_point(context, (471, 206), "芯片品质 R1") is False
+    finally:
+        (
+            chip_build_select._stable_state,
+            chip_build_select._shot,
+            chip_build_select._dump_frame,
+            chip_build_select.time.sleep,
+        ) = saved
+    assert controller.clicks == [(471, 206)]
+    assert dumped == ["chip_filter_state_unreadable.png"]
+
+
+def test_ensure_panel_uses_warehouse_entry_when_closed():
+    """面板没开时 _ensure_panel 走仓库页入口；已开则不再点。"""
+    context, _controller = _fake_context()
+    calls = []
+    saved_open = chip_build_select._open_panel
+    saved_panel = chip_build_select._panel_open
+    chip_build_select._panel_open = lambda _context: False
+    chip_build_select._open_panel = lambda _context: calls.append("open") or True
+    try:
+        assert chip_build_select._ensure_panel(context) is True
+        assert calls == ["open"]
+        chip_build_select._panel_open = lambda _context: True
+        chip_build_select._open_panel = lambda _context: calls.append("open-again") or True
+        assert chip_build_select._ensure_panel(context) is True
+        assert calls == ["open"]
+    finally:
+        chip_build_select._open_panel = saved_open
+        chip_build_select._panel_open = saved_panel
 
 
 if __name__ == "__main__":

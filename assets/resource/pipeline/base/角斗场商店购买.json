@@ -19,18 +19,20 @@
   },
   "角斗场商店_唤醒": {
     "recognition": { "type": "DirectHit" },
-    "action": "Click",
-        "target": [880, 250, 1, 1],
+    "action": {
+      "type": "Click",
+      "target": [880, 250, 1, 1]
+    },
     "max_hit": 1,
     "post_delay": 1200,
-    "next": ["角斗场商店_出击", "[JumpBack]子任务_进入首页"]
+    "next": ["角斗场商店_出击"]
   },
   "角斗场商店_出击": {
     "recognition": {
       "type": "TemplateMatch",
       "param": {
         "roi": [1094, 539, 176, 175],
-        "template": ["StartUp/chuji.png"]
+        "template": ["StartUp/chuji_core.png"]
       }
     },
     "action": { "type": "Click" },
@@ -52,23 +54,29 @@
   },
   "角斗场商店_翻页": {
     "recognition": { "type": "DirectHit" },
-    "action": "Click",
-        "target": [1203, 675, 1, 1],
+    "action": {
+      "type": "Click",
+      "target": [1203, 675, 1, 1]
+    },
     "max_hit": 3,
     "post_delay": 1200,
     "next": ["角斗场商店_模拟军演", "角斗场商店_出击"]
   },
   "角斗场商店_点角斗场卡": {
     "recognition": { "type": "DirectHit" },
-    "action": "Click",
-        "target": [1000, 290, 1, 1],
+    "action": {
+      "type": "Click",
+      "target": [1000, 290, 1, 1]
+    },
     "post_delay": 1200,
     "next": ["角斗场商店_进角斗场"]
   },
   "角斗场商店_进角斗场": {
     "recognition": { "type": "DirectHit" },
-    "action": "Click",
-        "target": [482, 431, 1, 1],
+    "action": {
+      "type": "Click",
+      "target": [482, 431, 1, 1]
+    },
     "post_delay": 2500,
     "next": ["角斗场商店_点商店兑换", "角斗场商店_进角斗场"]
   },
@@ -86,6 +94,36 @@
     "post_delay": 2000,
     "next": ["角斗场商店_就绪", "角斗场商店_点商店兑换"]
   },
+  "角斗场_商店统计": {
+    "recognition": {
+      "type": "OCR",
+      "param": {
+          "roi": [
+              80,
+              110,
+              140,
+              50
+          ],
+          "expected": [
+              "角斗兑换"
+          ],
+          "threshold": 0.2
+      }
+  },
+    "action": {
+      "type": "Custom",
+      "param": {
+        "custom_action": "shop_page_stats",
+        "custom_action_param": {
+          "page": "角斗场"
+        }
+      }
+    },
+    "next": [
+      "角斗场商店_购买"
+    ],
+    "next_doc": "P-174/P-175：进店先统计本页顶部货币与底部刷新倒计时；统计失败只告警留帧，不阻断购买"
+  },
   "角斗场商店_就绪": {
     "recognition": {
       "type": "OCR",
@@ -96,7 +134,7 @@
       }
     },
     "action": { "type": "DoNothing" },
-    "next": ["角斗场商店_购买"]
+    "next": ["角斗场_商店统计"]
   },
   "角斗场商店_购买": {
     "recognition": { "type": "DirectHit" },

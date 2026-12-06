@@ -26,7 +26,7 @@
         "action": "Custom",
         "custom_action": "daily_stamina",
         "custom_action_param": { "operation": "finish" },
-        "next": ["通用-返回主页"],
+        "next": ["每日探索_回主界面"],
         "$__mpe_code": { "position": { "x": 100, "y": -80 } }
     },
     "每日探索_待使用体力药": {
@@ -113,33 +113,33 @@
         "$__mpe_code": { "position": { "x": 1800, "y": 0 } }
     },
     "每日探索_点外边缘_一下": {
-        "recognition": "DirectHit",
+        "recognition": {"type": "DirectHit", "param": {"roi": [1120, 360, 4, 4]}},
         "action": "Click",
-        "target": [1120, 360, 4, 4],
+
         "post_delay": 900,
         "next": ["每日探索_点外边缘_两下"],
         "$__mpe_code": { "position": { "x": 2050, "y": 60 } }
     },
     "每日探索_点外边缘_两下": {
-        "recognition": "DirectHit",
+        "recognition": {"type": "DirectHit", "param": {"roi": [1120, 360, 4, 4]}},
         "action": "Click",
-        "target": [1120, 360, 4, 4],
+
         "post_delay": 900,
         "next": ["每日探索_点外边缘_三下"],
         "$__mpe_code": { "position": { "x": 2300, "y": 60 } }
     },
     "每日探索_点外边缘_三下": {
-        "recognition": "DirectHit",
+        "recognition": {"type": "DirectHit", "param": {"roi": [1120, 360, 4, 4]}},
         "action": "Click",
-        "target": [1120, 360, 4, 4],
+
         "post_delay": 900,
         "next": ["每日探索_已回到关卡页", "每日探索_点外边缘_继续"],
         "$__mpe_code": { "position": { "x": 2450, "y": 60 } }
     },
     "每日探索_点外边缘_继续": {
-        "recognition": "DirectHit",
+        "recognition": {"type": "DirectHit", "param": {"roi": [1120, 360, 4, 4]}},
         "action": "Click",
-        "target": [1120, 360, 4, 4],
+
         "post_delay": 900,
         "next": ["每日探索_已回到关卡页", "每日探索_点外边缘_继续"],
         "timeout": 6000,
@@ -158,7 +158,7 @@
     },
     "每日探索_扫荡弹窗已打开": {
         "recognition": "OCR",
-        "expected": ["^扫荡$"],
+        "expected": ["^.{0,2}扫荡$"],
         "roi": [176, 106, 154, 66],
         "threshold": 0.2,
         "action": "DoNothing",

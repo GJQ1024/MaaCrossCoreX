@@ -1,120 +1,152 @@
-<!-- markdownlint-disable MD033 MD041 -->
-<p align="center">
-  <img alt="LOGO" src="./docs/img/logo.png" width="256" />
-</p>
+<!-- markdownlint-disable MD041 -->
 
 <div align="center">
 
-# 交错战线助手
+# 交错战线助手（MaaCrossCoreX）
 
 </div>
 
-本项目基于 [MaaFramework](https://github.com/MaaXYZ/MaaFramework) 提供的项目模板进行开发，面向游戏 **《交错战线》** 的自动化助手（开发中）。
+本项目基于 [MaaFramework](https://github.com/MaaXYZ/MaaFramework) 提供的项目模板进行开发，面向游戏 **《交错战线》** 的自动化助手。
 
 仓库地址：[GJQ1024/MaaCrossCoreX](https://github.com/GJQ1024/MaaCrossCoreX)
+[Issues](https://github.com/GJQ1024/MaaCrossCoreX/issues) ｜ [Releases](https://github.com/GJQ1024/MaaCrossCoreX/releases)
 
 > [!IMPORTANT]
-> **当前主线任务流依赖 / 参考了 [MCCA](https://github.com/MaaXYZ/MCCA)（交错战线社区助手）。**  
-> `assets/interface.json` 任务列表、`assets/resource/pipeline/base/` 日常/周本/基建/扫荡等 pipeline，均在 MCCA 思路与资源基础上迁移、汉化与改造。  
-> **非常感谢 MCCA 作者与贡献者**——没有该项目，本仓库很难在短时间内搭起可用的任务骨架。本项目仍为独立练习仓，问题请优先在本仓库提 Issues，勿直接打扰上游。
+> 本项目最早基于 [MCC_Framework](https://github.com/MAACrossCore/MCC_Framework)（MIT）起步，分叉点 `fee5492`（2026-09-23）。
+> 上游已停止更新；自 2026-11 起由本仓库独立维护，任务、pipeline、agent 与工具链均以本仓库为准，不再跟随上游。
 
-目前主要以 GitHub Issues / 成员沟通为主。若后续建立 QQ 交流群，会补充到此处。
+> [!IMPORTANT]
+> **任务骨架与部分 pipeline 最初迁移、汉化自 [MCCA](https://github.com/MaaXYZ/MCCA)（交错战线社区助手，MIT）。**
+> `assets/interface.json` 的任务列表、`assets/resource/pipeline/base/` 的日常 / 基建 / 扫荡等 pipeline，均在 MCCA 思路与资源基础上改造。
+> **非常感谢 MCCA 作者与贡献者。** 本项目为独立维护仓，问题请优先在本仓库提 Issues，勿直接打扰上游。
+
+目前以 GitHub Issues 沟通，暂无交流群。
+
+文档索引入口见：[docs/README.md](./docs/README.md)
 
 ## 使用方式
 
-0. 从 [Releases](https://github.com/GJQ1024/MaaCrossCoreX/releases) 下载 Windows 包（当前主线 **v1.0.5**，以 Releases 页最新 tag 为准），例如：  
-   `MaaCrossCoreX-win-x64-v1.0.5.zip`
-1. 解压压缩包
-2. **Windows / macOS 正式包已内置便携 Python**（解压目录下的 `python/`）和离线依赖包（`deps/`）。首次运行带 Agent 的任务时，`agent/bootstrap.py` 会从 `deps/` 自动安装 `maafw` 等依赖，**一般无需本机安装 Python**。  
-   若仍报错，可双击 `Install-Agent-Deps.bat`（Windows）手动重装 Agent 依赖。  
-   **Linux 包不含内置 Python**，需本机 `python3` 并自行 `pip install -r agent/requirements.txt`。
-3. 若使用 **添加订单好友 / 拉黑订单好友**：复制 `config/orders_source.example.json` 为 `config/orders_source.json`，填入你的订单页 URL；正文每行 `UID|类型`（如 `123456|8-1`）
-4. 确认 **MuMu** 可用（可先手动开；勾选「启动游戏」时 pretask 只会自动启模拟器/ADB，**不会**替你开游戏客户端）
-5. 运行解压目录中的 `MaaCrossCoreX.exe`（UI 来自 [MCCAvalonia](https://github.com/MAACrossCore/MCCAvalonia)，附件名仍兼容上游）
+0. 从 [Releases](https://github.com/GJQ1024/MaaCrossCoreX/releases) 下载 Windows 完整包（当前正式版为 **v1.0.11**，以 Releases 最新 tag 为准）：
+   `MaaCrossCoreX-win-x64-v1.0.11.zip`
+   **解压即用，无需再手动合并壳**：包内已内置 MFAAvalonia / MaaCrossCoreX 桌面壳、便携 Python（`python/`）、离线依赖（`deps/`）与完整资源。
+   Releases 同时提供独立资源热更新包（`resource-pack-latest`）与全场景应用内原地升级 / 增量补丁包（`update-manifest.json`，支持 v1.0.10+ 壳在设置页一键检查更新与原地升级，并自动保护本地 `config/` 配置与统计数据）。
+1. 解压压缩包（勿直接解压到盘符根目录如 `E:\`，请放入子文件夹如 `E:\MaaCrossCoreX\`）。
+2. **Windows 完整包已内置便携 Python**（`python/`）和离线依赖包（`deps/`）。首次运行带 Agent 的任务时，`agent/bootstrap.py` 会从 `deps/` 自动安装 `maafw` 等依赖，**一般无需本机安装 Python**。
+   若仍报错，可双击 `Install-Agent-Deps.bat` 手动重装 Agent 依赖。
+3. 若使用 **订单好友**（添加 / 拉黑）：复制 `config/orders_source.example.json`（源码在 `agent/orders_source.example.json`，打包时会放到 `config/`）为 `config/orders_source.json`，填入你的订单页 URL；正文每行 `UID|类型`
+4. 确认 **MuMu** 可用（可先手动开；勾选「启动游戏」时 pretask 只会自动发现模拟器 / 连接 ADB，**不会**替你开模拟器）
+5. 运行解压目录中的 `MaaCrossCoreX.exe`（兼容旧入口 `MFAAvalonia.exe`）
 6. 选择资源（**官服 / B 服**须与模拟器里安装的客户端一致）、勾选任务后开始运行
-
-> 当前安装包与界面显示名统一为 `MaaCrossCoreX`。
 
 ## 使用事项
 
 > [!NOTE]
-> 大部分测试基于 Windows + MuMu 模拟器。其他系统或模拟器若有问题，请提 Issues，并尽量附上程序目录下 `debug/maa.log` / `logs` 与相关截图。
+> 大部分测试基于 Windows + MuMu 模拟器。其他系统或模拟器若有问题，请提 Issues，并尽量附上程序目录下 `debug/maafw.log` / `logs` 与相关截图（也可在任务列表勾选「导出诊断包」或运行 `导出诊断包.bat`）。
 
-0. 默认面向 Windows 用户。
-1. 推荐使用 [MuMu 模拟器](https://mumu.163.com/) 运行游戏；[模拟器支持情况](https://maa.plus/docs/zh-cn/manual/device/windows.html) 可参考 MAA 官方文档。
-2. 模拟器建议使用 `16:9` 分辨率，例如 `1920×1080`、`1280×720`。
-3. 软件内更新后若看不到新任务选项，可关闭程序后删除根目录 `config/config.json` 再打开（需重新配置部分选项）。
-4. Agent 报错 / Action is null：确认使用的是最新 Release 包（解压后根目录应含 `python/`、`deps/`、`agent/`）；Windows 可再跑 `Install-Agent-Deps.bat`。旧版包或只下了源码仓库会缺少这些目录。
-5. 提示 `maafw` 与 MaaFramework 版本不兼容：内置 Python 里的绑定必须和包内原生库同号。发版已钉死 `maafw==` 与 `MAAFW_VERSION`；可双击 `Install-Agent-Deps.bat` 强制按 `deps/` 重装，或删掉目录后重新解压完整 Release。不要用系统 pip 往解压目录里乱升 `maafw`。
-6. pretask 报找不到 `python`、路径落在 `resource\base\...`：请确认用的是**本仓库最新 Release**（内置 [MCCAvalonia](https://github.com/MAACrossCore/MCCAvalonia) ≥ `v0.1.1`，含 pretask 路径解析）。临时兜底：确保资源里存在 `resource/base/ensure_mumu.cmd`（源码目录在 `assets/resource/base/`）。
-7. 开发调试也可用 MaaDebugger，详见 [本地开发手册](./docs/zh_cn/develop/local_dev.md)。
+0. 默认面向 Windows 用户；Linux / macOS 包当前不发布。
+1. 推荐使用 [MuMu 模拟器](https://mumu.163.com/) 运行游戏。
+2. 模拟器建议使用 `16:9` 分辨率，例如 `1280×720`；当前主要在 1280×720 横屏下验证。
+3. 应用内原地升级（`v1.0.10+` 壳）：支持进程内热更新与跨进程重启替换两种模式，支持多镜像测速回退与强制 SHA-256 校验；升级时对 `config/config.json`、`config/instances/`、`config/resource_stats/`、`config/task_memory/` 等本地数据默认保留不覆盖。若升级后看不到新任务选项，可关闭程序后检查或重置 `config/config.json`。
+4. Agent 报错 / Action is null：确认解压目录完整包含 `python/`、`deps/`、`agent/`；Windows 可再跑 `Install-Agent-Deps.bat`。只下载源码仓库会缺少这些运行目录。
+5. 提示 `maafw` 与 MaaFramework 版本不兼容：内置 Python 里的绑定必须和壳 / 包内原生库同号。本仓钉死 `maafw==5.14.3`（与 MaaFramework v5.14.3 对齐）；可双击 `Install-Agent-Deps.bat` 按 `deps/` 重装，不要用系统 pip 往目录里乱升 `maafw`。
+6. pretask 报找不到 `python`、路径落在 `resource\\base\\...`：确认使用的是完整 Release 包，`interface.json` 里的 pretask 已由 `tools/install.py` 生成，并确认 `resource/base/` 存在。
+7. 开发调试可用 MaaDebugger / MPE，说明见 [MPE 与调试页](./docs/mpe/README.md)。
 
 ## 功能说明
 
 > [!NOTE]
-> 项目仍在早期开发。下列任务多来自 **MCCA 迁移**（见上文致谢），实机表现以勾选任务为准。
-
-当前 `interface.json` 已挂任务（节选）：
+> 当前 `assets/interface.json` 注册 **29** 条任务。下列任务多来自 MCCA 迁移（见上文致谢），实机表现以勾选任务为准。
 
 | 任务 | 说明 |
 |------|------|
-| 启动游戏 | 入口 `进入首页`：pipeline 内 `StartApp` 开客户端 → 关公告 / 签到 → 大厅。官服包名在 `pipeline/base/启动游戏.json`；B 服由 `resource/bilibili/pipeline/startup.json` 覆盖。pretask（`ensure_mumu`）只负责 MuMu/ADB，不开游戏 |
-| 添加 / 拉黑订单好友 | 需配置 `config/orders_source.json`；状态写在 `config/orders_state.json` |
-| **活动** | 进活动页、领每日票、体力换票、困难关分批扫荡（`activity_atomic` / `activity_state`；option：兑换方式 / 队伍 / 双倍掉落） |
-| 每日免费礼包 / 限时贸易所购买 | 补给站相关 |
-| **基建** | 收菜 / 换班 / 订单交付；option：好友换抽、构建票 6–18、经验/星币订单等 |
-| **每日探索** | 入口 `出击任务列表` → `通用-出击选择` + `通用-扫荡`；option：**关卡选择**（资源采集 / 跃升行动等，含嵌套层数）、**是否手动选择次数**（开启燃料时嵌套手动次数）。流程示意见 `assets/resource/pipeline/base/每日探索-现行Pipeline流程示意.json` |
-| 创生微粒刷取 | 每周 3 张超维跃升门票扫荡（`创生微粒刷取.json`） |
-| 周本 | 活动探索 · 碎星虚影；关卡「第一关45微晶 / 第五关120微晶」 |
-| 领取奖励(邮箱+每日+通行证) | 邮箱 + 每日 + 通行证 |
-| 关闭游戏 / 历战试炼 | 收尾与活动向 |
-| 竞技场 / 芯片筛选-仓库 | Pipeline + Agent 原子能力（`arena_atomic` / `chip_atomic`） |
-| 角斗场 | Pipeline + Agent Custom（`jdc_*` 选角、配队、路线等） |
+| 启动游戏 | 入口 `进入首页`：pipeline 内 `StartApp` 开客户端 → 关公告 / 签到 → 大厅。B 服由 `resource/bilibili/pipeline/startup.json` 覆盖。pretask（`ensure_mumu`）只负责模拟器与 ADB |
+| 关闭游戏 | 收尾退出 |
+| 多账号切换 | `scripts/account_switch.py` + `agent/account_switch_action.py`；账号表在 `sandbox/accounts.txt`（本机生成，不入库） |
+| 新手教程 | 教程流程与状态迁移（`agent/tutorial_state.py`、`scripts/migrate_tutorial_state.py`） |
+| 商店购买_每日免费礼包 / 限时贸易所购买 / 异星灰域购买 / 罕见星尘区 / 角斗场兑换 / 镜像竞技兑换 | 补给站与各商店；可购条目由 `config/purchase_whitelist.json` 控制 |
+| 香川大典 / 深塔计划 / 末日战线 / 阈限禁区 | 活动向任务（含 `agent/activity_pipeline.py`、`agent/kagawa_page.py`、`agent/doomsday_line.py` 等） |
+| 主线刷取 | 主线关卡循环刷取（`agent/mainstory_pipeline.py`、`assets/resource/pipeline/base/主线刷取.json`） |
+| 历战试炼 | 历战试炼流程与编队推进（`agent/lastwar_page.py`、`agent/lastwar_team.py`） |
+| 每日探索 | 入口 `出击任务列表` → `通用-出击选择` + `通用-扫荡`；option：关卡选择、扫荡次数（按体力 / 手动）。流程示意见 [每日探索流程示意](./docs/mpe/每日探索-现行Pipeline流程示意.json) |
+| 创生微粒刷取 | 每周超维跃升门票扫荡（`assets/resource/pipeline/base/创生微粒刷取.json`） |
+| 碎星虚影领奖 | 「碎星虚影」BOSS 领奖（`agent/weekly_run_counter.py`）；原《周本》任务已于 2026-11-26（P-227）整链物理删除 |
+| 竞技场 | `agent/arena_loop.py` / `arena_pipeline.py` |
+| 角斗场 | `agent/jdc_*` 选角、配队、路线推进 |
+| 芯片制造 / 芯片合成 / 芯片整理 | `agent/chip_*`：方案选择、合成、仓库整理；目标芯片在 `config/chip_target.json`（本机生成） |
+| 基建 / 基建换班 / 订单 | 收菜 / 换班 / 订单交付与订单好友；option：构建票档位、经验 / 星币订单等（`agent/infra_shift.py`、`infra_order.py`）；订单好友需配置 `config/orders_source.json` |
+| 领取奖励 | 邮箱、每日、通行证与免费礼包等（`agent/mail_claim.py`、`daily_chip_rewards.py`） |
+| 导出诊断包 | 一键打包日志与配置用于排查反馈（`agent/diagnose_export.py`、`导出诊断包.bat`） |
 
-自研草稿仍保留在 `pipeline/周常/`、`周本任务.json` 等，可与 base 并存，注意**节点名勿冲突**。
+### 资源统计与任务记忆
+
+* 已支持 **5 项任务资源统计**（**邮件 / 每日探索 / 基建 / 芯片制造 / 商店**，另含启动游戏基准校验）：在任务首尾锚定采集体力 / 金币 / 粲晶，带双帧一致校验与方向/量级守卫（`agent/resource_stats.py`）。
+* **按登录账号 UID 分文件存储**：优先读取当前登录 UID（`config/account_current.json`），缺省回退实例名或 `default`，记录写入 `config/resource_stats/<account>.jsonl`，并可用 `tools/export_resource_csv.py` 导出 CSV。
 
 ## 已有功能
 
-* [x] 基于 MCCA 的任务骨架（`pipeline/base` + `interface.json`）
-* [x] 官服 / B 服资源路径（B 服包名覆盖见 `resource/bilibili`）
+* [x] 29 条任务的 task / option 定义（`assets/interface.json`）
+* [x] 官服 / B 服资源路径（B 服见 `resource/bilibili`）
 * [x] 节点名汉化（原英文 entry 已改为中文）
-* [x] Agent：订单好友、`number_lt`、MuMu pretask、**活动**（`activity_atomic`）、竞技场 / 芯片 / 角斗场 Custom
-* [x] MuMu pretask（`ensure_mumu.py`：Release 包由内置 `./python/python.exe` 拉起；本地可通过 `resource/base/ensure_mumu.cmd` shim）
-* [x] 发版包内置便携 Python + 离线 deps（Windows/macOS，M9A 同款思路）
-* [x] 创生微粒刷取 pipeline
-* [x] 每日探索 option 与 MCCA 对齐（关卡嵌套层数、手动次数 / 燃料开关）
-* [ ] 实机验收与选项打磨
+* [x] Agent：商店购买、基建、芯片、角斗场、活动、主线刷取、历战试炼、末日战线、邮箱领取、多账号切换、诊断导出
+* [x] MuMu pretask（`ensure_mumu.py` / `shutdown_mumu.py`）：按 `android_id` 认设备、不写死端口；0 台或 ≥2 台时停止而不自动挑选
+* [x] 启动前预检：设备绑定（`scripts/shell_device_binding.py`）+ 横屏校验（`scripts/pretask_landscape.py`）
+* [x] Windows 含壳完整包（`MaaCrossCoreX-win-x64-v1.0.11.zip`）+ 全场景应用内原地升级（`update-manifest.json`）+ 资源热更新包（`resource-pack-latest`）
+* [x] 任务记忆与 5 项资源统计（`agent/task_memory.py`、`agent/resource_stats.py`，按 UID 分文件写在 `config/` 下，本机生成）
 
 ## 待开发功能
 
 开发前建议先开 Issue 声明要做的内容，避免重复劳动。
 
-* [ ] 对齐 / 精简与 MCCA 重复的旧 pipeline
-* [ ] 完善项目展示名、文档与发版说明
-* [ ] 更多异常弹窗兜底与稳定性
-* [ ] 按需扩展 Agent 自定义逻辑
+* [ ] 更多异常弹窗兜底与长期稳定性打磨
+* [ ] 按需扩展 Agent 自定义逻辑与新活动支持
 
 ## 开发相关
 
-源码仓库路径为 **`assets/resource/`**（不是根目录 `resource/` 镜像）。改完 pipeline / `interface.json` 后，Release 本地联调可将 `assets/` 同步到解压目录（个人脚本见 `.gitignore`，维护者自用）。
+源码仓库路径为 **`assets/resource/`**（不是根目录 `resource/` 镜像）。改完 pipeline / `interface.json` 后，Release 本地联调可用 `tools/install.py` 生成产物，或手动把 `assets/` 同步到解压目录。
 
-**UI 定制不在本仓**：客户端壳来自 [MAACrossCore/MCCAvalonia](https://github.com/MAACrossCore/MCCAvalonia)。打包时从该仓 Release 取壳，版本钉在 `tools/install.py` 的 `MFA_VERSION`；改设置页 / 任务列表 / pretask 等请在 UI 仓改并打 tag，再 bump Framework 的版本钉。
+**UI 定制不在本仓**：桌面壳基于 [GJQ1024/MaaCrossCoreX-Shell](https://github.com/GJQ1024/MaaCrossCoreX-Shell)（GPL-3.0）；改设置页 / 任务列表 / 原地升级界面等请在该仓改并打 tag，再在打包时合入。
 
-* [如何开发](./docs/zh_cn/develop/how_to_develop.md)
-* [本地开发手册（MuMu + MaaDebugger）](./docs/zh_cn/develop/local_dev.md)
-* [PR 规范](./docs/zh_cn/develop/pull_request_guidelines.md)
-* [常见问题](./docs/zh_cn/develop/faq.md)
+打包与校验：
+
+```powershell
+# 模式 A：资源包（不含壳）
+python tools/install.py v1.0.11 win x86_64
+
+# 模式 B：含壳完整包（按 GPL-3.0 分发）
+python tools/install.py v1.0.11 win x86_64 --with-shell --mfa-dir <壳目录>
+
+# 生成增量补丁与 update-manifest.json
+python tools/release/build_release_assets.py --help
+python tools/release/verify_package.py --help
+
+python tools/validate_resource.py        # 资源 / 节点 / 坐标校验
+python tools/validate_schema.py --schema-dir deps/tools --resource-dirs assets/resource --interface-files assets/interface.json
+python tools/ci/pre_publish.py           # 发布前只读全量校验
+```
+
+* [文档索引](./docs/README.md)
+* [工程规范](./docs/项目规范.md)
+* [跨会话协作规范](./docs/跨会话协作规范.md)
+* [版本与发版约定](./docs/versioning.md)
+* [文件地图](./docs/文件地图.md)
+
+## 已知限制
+
+* 主要在 Windows + MuMu 12 + 1280×720 横屏下验证；其他模拟器、分辨率与系统未充分验证，预检不过会直接中止。
+* 游戏版本更新会导致模板图与节点漂移；部分任务只在特定活动 / 周刷新状态下可验证。
+* 任务记忆 / 运行统计 / 账号表等状态文件写在本机 `config/`、`sandbox/`，不入库，换机需重新生成或手动迁移 `config/`。
+* 版本号：仓库历史 tag 混有两套编号（上游继承的 `v0.5.0`～`v0.8.1` 与早期自有的 `v0.1.0`～`v0.4.3`）；自 `v1.0.0` 起按自家编号重新起算，编号不连续属正常。
+
+## 许可
+
+* 本项目本体源码（`GJQ1024/MaaCrossCoreX`）采用 **MIT** 许可（见根目录 `LICENSE`，保留上游版权声明 Copyright (c) 2024 MaaXYZ）。
+* 桌面壳采用 **GPL-3.0** 许可，已随 [GJQ1024/MaaCrossCoreX-Shell](https://github.com/GJQ1024/MaaCrossCoreX-Shell) 公开对应源码。含壳完整包（`MaaCrossCoreX-win-x64-v*.zip`）因包含 GPL-3.0 桌面壳，整体按 **GPL-3.0** 分发，包内附完整 `LICENSE` 与 `NOTICE`（仓库内对应声明见 `THIRD-PARTY-NOTICES.txt`）。
+* MaaFramework 原生运行时为 **LGPL-3.0**；OCR 模型来自 PaddleOCR（Apache-2.0），公共资产引用 `MaaXYZ/MaaCommonAssets`。
 
 ## 鸣谢
 
 本项目由 **[MaaFramework](https://github.com/MaaXYZ/MaaFramework)** 强力驱动！
 
-**特别感谢 [MCCA](https://github.com/MaaXYZ/MCCA)**（交错战线社区助手）：当前主线任务、扫荡/出击/基建等 pipeline 结构大量参考并迁移自该项目。再次感谢作者与全体贡献者的开源工作。
+**特别感谢 [MCCA](https://github.com/MaaXYZ/MCCA)**（交错战线社区助手）：当前任务与 pipeline 结构大量参考并迁移自该项目。再次感谢作者与全体贡献者的开源工作。
 
-感谢以下开发者对本项目作出的贡献：
-
-<a href="https://github.com/MAACrossCore/MCC_Framework/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=MAACrossCore/MCC_Framework" alt="贡献者" />
-</a>
-
-Made with [contrib.rocks](https://contrib.rocks)
+同时感谢 [MCC_Framework](https://github.com/MAACrossCore/MCC_Framework)（本仓起点）与 [MFAAvalonia](https://github.com/SweetSmellFox/MFAAvalonia)（上游桌面壳）。

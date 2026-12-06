@@ -1,918 +1,1000 @@
 {
-    "领奖_记忆门禁": {
-        "recognition": "DirectHit",
-        "action": "Custom",
-        "custom_action": "task_memory_gate",
-        "custom_action_param": { "task": "DailyRewards", "cooldown_minutes": 0, "daily_limit": 1, "refresh_hour": 5 },
-        "next": [
-            "领奖_资源前"
-        ],
-        "on_error": [
-            "领奖_记忆跳过"
-        ],
-        "next_doc": "2026-11-02 任务记忆接入：链首门禁（新 interface entry）。邮箱+每日+通行证一天一轮；gate 返回 False → 节点失败 → on_error 早退。资源 before 挂门禁之后：拦截时不留孤儿 before 污染下次配对"
+  "领奖_记忆门禁": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "task_memory_gate",
+    "custom_action_param": {
+      "task": "DailyRewards",
+      "cooldown_minutes": 0,
+      "daily_limit": 1,
+      "refresh_hour": 5
     },
-
-    "领奖_资源前": {
-        "recognition": "DirectHit",
-        "action": "Custom",
-        "custom_action": "resource_stats",
-        "custom_action_param": { "task": "DailyRewards", "phase": "before" },
-        "next": [
-            "领取奖励"
-        ],
-        "next_doc": "2026-11-02 资源统计接入：任务前快照（门禁放行后）"
+    "next": [
+      "领奖_资源前"
+    ],
+    "on_error": [
+      "领奖_记忆跳过"
+    ],
+    "next_doc": "2026-11-02 任务记忆接入：链首门禁（新 interface entry）。邮箱+每日+通行证一天一轮；gate 返回 False → 节点失败 → on_error 早退。资源 before 挂门禁之后：拦截时不留孤儿 before 污染下次配对"
+  },
+  "领奖_资源前": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "resource_stats",
+    "custom_action_param": {
+      "task": "DailyRewards",
+      "phase": "before"
     },
-
-    "领奖_资源后": {
-        "recognition": "DirectHit",
-        "action": "Custom",
-        "custom_action": "resource_stats",
-        "custom_action_param": { "task": "DailyRewards", "phase": "after" },
-        "next": [
-            "通用_确认主界面"
-        ],
-        "on_error": [
-            "通用_确认主界面"
-        ],
-        "next_doc": "2026-11-02 资源统计接入：任务后差值，挂在回到主界面之后（通行证_结束时仍在深层页读不到顶栏）。on_error 兜底确保流程继续"
+    "next": [
+      "领取奖励"
+    ],
+    "next_doc": "2026-11-02 资源统计接入：任务前快照（门禁放行后）"
+  },
+  "领奖_资源后": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "resource_stats",
+    "custom_action_param": {
+      "task": "DailyRewards",
+      "phase": "after"
     },
-
-    "领奖_记忆跳过": {
-        "recognition": "DirectHit",
-        "action": "DoNothing",
-        "next_doc": "门禁拦截早退终端（无 next）：不写完成记录。2026-11-03 可观测化：gate 以 WARNING 打印「跳过≠完成」，并向 task_memory 目录追加 *.events.jsonl（event=skip），串跑复盘据此区分跳过与真实完成"
+    "next": [
+      "通用_确认主界面"
+    ],
+    "on_error": [
+      "通用_确认主界面"
+    ],
+    "next_doc": "2026-11-02 资源统计接入：任务后差值，挂在回到主界面之后（通行证_结束时仍在深层页读不到顶栏）。on_error 兜底确保流程继续"
+  },
+  "领奖_记忆跳过": {
+    "recognition": "DirectHit",
+    "action": "DoNothing",
+    "next_doc": "门禁拦截早退终端（无 next）：不写完成记录。2026-11-03 可观测化：gate 以 WARNING 打印「跳过≠完成」，并向 task_memory 目录追加 *.events.jsonl（event=skip），串跑复盘据此区分跳过与真实完成"
+  },
+  "领奖_记忆完成": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "task_memory_complete",
+    "custom_action_param": {
+      "task": "DailyRewards",
+      "cooldown_minutes": 0,
+      "daily_limit": 1,
+      "refresh_hour": 5
     },
-
-    "领奖_记忆完成": {
-        "recognition": "DirectHit",
-        "action": "Custom",
-        "custom_action": "task_memory_complete",
-        "custom_action_param": { "task": "DailyRewards", "cooldown_minutes": 0, "daily_limit": 1, "refresh_hour": 5 },
-        "next": [
-            "领奖_回主界面"
-        ],
-        "next_doc": "2026-11-02 任务记忆接入：完成记录挂在所有领取段之后的唯一出口；2026-11-21 合并后为 邮箱 → 每日 → 通行证 → 每日免费礼包，然后回主界面读资源"
+    "next": [
+      "领奖_回主界面"
+    ],
+    "next_doc": "2026-11-02 任务记忆接入：完成记录挂在所有领取段之后的唯一出口；2026-11-21 合并后为 邮箱 → 每日 → 通行证 → 每日免费礼包，然后回主界面读资源"
+  },
+  "领奖_回主界面": {
+    "next": [
+      "领奖_确认主界面读资源",
+      "[JumpBack]子任务_进入首页"
+    ],
+    "timeout": 60000,
+    "on_error": [
+      "重连网络"
+    ],
+    "next_doc": "2026-11-02 资源统计接入：回到主界面（资源统计必须在主界面才能读到顶栏）"
+  },
+  "领奖_确认主界面读资源": {
+    "recognition": "OCR",
+    "expected": [
+      "补给站"
+    ],
+    "roi": [
+      934,
+      582,
+      176,
+      127
+    ],
+    "pre_wait_freezes": {
+      "time": 1000,
+      "threshold": 0.95
     },
-
-    "领奖_回主界面": {
-        "next": [
-            "领奖_确认主界面读资源",
-            "[JumpBack]子任务_进入首页"
-        ],
-        "timeout": 60000,
-        "on_error": [
-            "重连网络"
-        ],
-        "next_doc": "2026-11-02 资源统计接入：回到主界面（资源统计必须在主界面才能读到顶栏）"
+    "timeout": 15000,
+    "anchor": "主界面",
+    "action": "DoNothing",
+    "next": [
+      "领奖_资源后"
+    ],
+    "next_doc": "2026-11-02 资源统计接入：确认已回到主界面（OCR 补给站）后才触发资源后读数"
+  },
+  "领取奖励": {
+    "timeout": 180000,
+    "next": [
+      "[JumpBack]子任务_点击取消",
+      "[JumpBack]子任务_关闭公告",
+      "[JumpBack]子任务_关闭周年公告",
+      "[JumpBack]子任务_关闭促销弹窗",
+      "领奖_锚点检查",
+      "[JumpBack]子任务_进入首页"
+    ],
+    "on_error": [
+      "重连网络"
+    ],
+    "next_doc": "3.3.1 重做：邮件 → 每日任务 → 通行证（勘探指南），逐段领取后回主界面；跳过邮箱节点供 interface 选项「是否领取邮箱内容」使用"
+  },
+  "领奖_锚点检查": {
+    "recognition": "OCR",
+    "expected": [
+      "补给站"
+    ],
+    "roi": [
+      934,
+      582,
+      176,
+      127
+    ],
+    "pre_wait_freezes": {
+      "time": 1000,
+      "threshold": 0.95
     },
-
-    "领奖_确认主界面读资源": {
-        "recognition": "OCR",
-        "expected": [
-            "补给站"
-        ],
-        "roi": [934, 582, 176, 127],
-        "pre_wait_freezes": {
-            "time": 1000,
-            "threshold": 0.95
-        },
-        "timeout": 15000,
-        "anchor": "主界面",
-        "action": "DoNothing",
-        "next": [
-            "领奖_资源后"
-        ],
-        "next_doc": "2026-11-02 资源统计接入：确认已回到主界面（OCR 补给站）后才触发资源后读数"
+    "timeout": 15000,
+    "anchor": "主界面",
+    "action": "DoNothing",
+    "next": [
+      "邮件领取_门禁"
+    ],
+    "next_doc": "在主界面设置锚点「主界面」后进入邮件段（复用 邮件附件领取.json 的 mail_claim 健壮链路）；不在主界面则退回进入首页"
+  },
+  "领奖_邮件完转每日": {
+    "next": [
+      "领奖_确认主界面进每日",
+      "[JumpBack]子任务_点击首页按钮",
+      "[JumpBack]子任务_进入首页"
+    ],
+    "timeout": 45000,
+    "next_doc": "从邮件页回主界面后进入每日任务"
+  },
+  "领奖_确认主界面进每日": {
+    "recognition": "OCR",
+    "expected": [
+      "补给站"
+    ],
+    "roi": [
+      934,
+      582,
+      176,
+      127
+    ],
+    "pre_wait_freezes": {
+      "time": 1000,
+      "threshold": 0.95
     },
-
-    "领取奖励": {
-        "timeout": 180000,
-        "next": [
-            "[JumpBack]子任务_点击取消",
-            "[JumpBack]子任务_关闭公告",
-            "[JumpBack]子任务_关闭周年公告",
-            "[JumpBack]子任务_关闭促销弹窗",
-            "领取奖励_跳过邮箱",
-            "领奖_锚点检查",
-            "[JumpBack]子任务_进入首页"
-        ],
-        "on_error": [
-            "重连网络"
-        ],
-        "next_doc": "3.3.1 重做：邮件 → 每日任务 → 通行证（勘探指南），逐段领取后回主界面；跳过邮箱节点供 interface 选项「是否领取邮箱内容」使用"
+    "timeout": 15000,
+    "anchor": "主界面",
+    "action": "DoNothing",
+    "next": [
+      "领奖_进每日任务"
+    ]
+  },
+  "领奖_进每日任务": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "task_open",
+    "custom_action_param": {
+      "label": "领奖每日",
+      "entry": [
+        "任务"
+      ],
+      "max_attempts": 3,
+      "settle": 1.6,
+      "max_collapses": 1
     },
-
-    "领取奖励_跳过邮箱": {
-        "recognition": "DirectHit",
-        "enabled": false,
-        "next": [
-            "领奖_确认主界面进每日",
-            "[JumpBack]子任务_进入首页"
-        ],
-        "next_doc": "interface 选项置 enabled=true 时跳过邮件段，直接进入每日任务段"
+    "next": [
+      "每日任务_日常页签"
+    ],
+    "next_doc": "P-200（2026-11-25）：入口改用 task_open 动作（底栏宽 ROI 找「任务」+「日常/周常」页签复核；被活动栏遮挡先点空白收起；「确认退出?」先点取消）；删除 on_error=[JumpBack]子任务_进入首页（与通行证入口同型：入口认不出就回跳启动链，形成 10 分钟无进展死循环）"
+  },
+  "每日任务_日常页签": {
+    "recognition": "OCR",
+    "expected": [
+      "日常"
+    ],
+    "roi": [
+      20,
+      80,
+      240,
+      240
+    ],
+    "pre_wait_freezes": {
+      "time": 800,
+      "threshold": 0.95
     },
-
-    "领奖_锚点检查": {
-        "recognition": "OCR",
-        "expected": [
-            "补给站"
-        ],
-        "roi": [934, 582, 176, 127],
-        "pre_wait_freezes": {
-            "time": 1000,
-            "threshold": 0.95
-        },
-        "timeout": 15000,
-        "anchor": "主界面",
-        "action": "DoNothing",
-        "next": [
-            "领奖_进邮件"
-        ],
-        "next_doc": "在主界面设置锚点「主界面」后进入邮件；不在主界面则退回进入首页"
-    },
-
-    "领奖_进邮件": {
-        "recognition": "TemplateMatch",
-        "template": "Infrastructures/mail.png",
-        "roi": [1025, 15, 120, 50],
-        "pre_wait_freezes": {
-            "time": 1000,
-            "threshold": 0.95
-        },
-        "timeout": 10000,
-        "action": "Click",
-        "target": "[Anchor]主界面",
-        "target_offset": [63, -605, 0, 0],
-        "post_delay": 2000,
-        "next": [
-            "邮件_阶段"
-        ],
-        "on_error": [
-            "[JumpBack]子任务_进入首页"
-        ],
-        "next_doc": "以主界面锚点偏移到右上信封图标点击"
-    },
-
-    "邮件_阶段": {
-        "next": [
-            "邮件_领循环"
-        ],
-        "timeout": 30000,
-        "next_doc": "有一键领取就点（循环，max_hit 防灰按钮死循环），没有则结束邮件阶段"
-    },
-
-    "邮件_领循环": {
-        "next": [
-            "邮件_一键领取",
-            "邮件_结束"
-        ]
-    },
-
-    "邮件_一键领取": {
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": [
-                    {
-                        "sub_name": "btn",
-                        "recognition": {
-                            "type": "TemplateMatch",
-                            "param": {
-                                "template": [
-                                    "邮件_一键领取.png"
-                                ],
-                                "roi": [200, 580, 240, 110],
-                                "threshold": 0.85
-                            }
-                        }
-                    },
-                    {
-                        "recognition": {
-                            "type": "ColorMatch",
-                            "param": {
-                                "roi": [228, 612, 160, 62],
-                                "method": 4,
-                                "lower": [120, 85, 0],
-                                "upper": [255, 230, 125],
-                                "count": 2000
-                            }
-                        }
-                    }
+    "timeout": 8000,
+    "action": "Click",
+    "post_delay": 1200,
+    "max_hit": 2,
+    "next": [
+      "每日任务_阶段"
+    ],
+    "on_error": [
+      "每日任务_阶段"
+    ],
+    "next_doc": "2026-11-11 页签复位：游戏记住上次停留页签，本任务上一轮收尾停在周常，若不显式切日常，下面的「一键领取」会点在周常页。判据取 nav_graph missions_daily.arrival（A：OCR 日常 ROI [20,80,240,240]），点识别框中心。放在使用点而非上一段收尾：上轮中途失败/被杀时收尾复位不会执行，使用点切页始终成立"
+  },
+  "每日任务_阶段": {
+    "next": [
+      "每日任务_领循环"
+    ],
+    "timeout": 30000,
+    "next_doc": "优先一键领取（max_hit=2 防灰按钮死循环），无则今日已领完"
+  },
+  "每日任务_领循环": {
+    "next": [
+      "每日任务_一键领取",
+      "每日任务_结束"
+    ]
+  },
+  "每日任务_一键领取": {
+    "recognition": {
+      "type": "And",
+      "param": {
+        "all_of": [
+          {
+            "sub_name": "btn",
+            "recognition": {
+              "type": "TemplateMatch",
+              "param": {
+                "template": [
+                  "一键领取.png"
                 ],
-                "box_index": 0
-            }
-        },
-        "pre_wait_freezes": {
-            "time": 1000,
-            "threshold": 0.95
-        },
-        "timeout": 10000,
-        "action": "Click",
-        "post_delay": 1500,
-        "max_hit": 2,
-        "next": [
-            "[JumpBack]子任务_获得物品",
-            "邮件_领循环"
-        ],
-        "next_doc": "2026-11-08 补颜色闸（P-056）：模板 邮件_一键领取.png（实机原帧 236,620 裁切 140x46）0.85 + 金色 RGB 像素 count 2000。实测正例 1.0000/金色 6008，灰态负例最高 0.7973/金色 0（模板分不开灰态，由颜色判据挡）；非邮件页最高 0.2481。max_hit=2 保留作死循环兜底"
-    },
-
-    "邮件_结束": {
-        "action": "DoNothing",
-        "next": [
-            "领奖_邮件完转每日"
-        ]
-    },
-
-    "领奖_邮件完转每日": {
-        "next": [
-            "领奖_确认主界面进每日",
-            "[JumpBack]子任务_点击首页按钮",
-            "[JumpBack]子任务_进入首页"
-        ],
-        "timeout": 45000,
-        "next_doc": "从邮件页回主界面后进入每日任务"
-    },
-
-    "领奖_确认主界面进每日": {
-        "recognition": "OCR",
-        "expected": [
-            "补给站"
-        ],
-        "roi": [934, 582, 176, 127],
-        "pre_wait_freezes": {
-            "time": 1000,
-            "threshold": 0.95
-        },
-        "timeout": 15000,
-        "anchor": "主界面",
-        "action": "DoNothing",
-        "next": [
-            "领奖_进每日任务"
-        ]
-    },
-
-    "领奖_进每日任务": {
-        "recognition": "OCR",
-        "expected": [
-            "任务"
-        ],
-        "roi": [640, 600, 120, 100],
-        "pre_wait_freezes": {
-            "time": 1000,
-            "threshold": 0.95
-        },
-        "timeout": 10000,
-        "action": "Click",
-        "post_delay": 2000,
-        "next": [
-            "每日任务_日常页签"
-        ],
-        "on_error": [
-            "[JumpBack]子任务_进入首页"
-        ],
-        "next_doc": "3.3.1 每日任务入口在主界面底部「任务」图标（邮件页已无每日任务页签）；进入后先显式切日常页签"
-    },
-
-    "每日任务_日常页签": {
-        "recognition": "OCR",
-        "expected": [
-            "日常"
-        ],
-        "roi": [20, 80, 240, 240],
-        "pre_wait_freezes": {
-            "time": 800,
-            "threshold": 0.95
-        },
-        "timeout": 8000,
-        "action": "Click",
-        "post_delay": 1200,
-        "max_hit": 2,
-        "next": [
-            "每日任务_阶段"
-        ],
-        "on_error": [
-            "每日任务_阶段"
-        ],
-        "next_doc": "2026-11-11 页签复位：游戏记住上次停留页签，本任务上一轮收尾停在周常，若不显式切日常，下面的「一键领取」会点在周常页。判据取 nav_graph missions_daily.arrival（A：OCR 日常 ROI [20,80,240,240]），点识别框中心。放在使用点而非上一段收尾：上轮中途失败/被杀时收尾复位不会执行，使用点切页始终成立"
-    },
-
-    "每日任务_阶段": {
-        "next": [
-            "每日任务_领循环"
-        ],
-        "timeout": 30000,
-        "next_doc": "优先一键领取（max_hit=2 防灰按钮死循环），无则今日已领完"
-    },
-
-    "每日任务_领循环": {
-        "next": [
-            "每日任务_一键领取",
-            "每日任务_结束"
-        ]
-    },
-
-    "每日任务_一键领取": {
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": [
-                    {
-                        "sub_name": "btn",
-                        "recognition": {
-                            "type": "TemplateMatch",
-                            "param": {
-                                "template": [
-                                    "一键领取.png"
-                                ],
-                                "roi": [1000, 60, 260, 90],
-                                "threshold": 0.7
-                            }
-                        }
-                    },
-                    {
-                        "recognition": {
-                            "type": "ColorMatch",
-                            "param": {
-                                "roi": [1060, 75, 120, 55],
-                                "method": 4,
-                                "lower": [120, 85, 0],
-                                "upper": [255, 230, 125],
-                                "count": 800
-                            }
-                        }
-                    }
+                "roi": [
+                  1000,
+                  60,
+                  260,
+                  90
                 ],
-                "box_index": 0
+                "threshold": 0.7
+              }
             }
-        },
-        "pre_wait_freezes": {
-            "time": 1000,
-            "threshold": 0.95
-        },
-        "timeout": 10000,
-        "action": "Click",
-        "post_delay": 1500,
-        "max_hit": 2,
-        "next": [
-            "[JumpBack]子任务_获得物品",
-            "每日任务_领循环"
-        ],
-        "next_doc": "2026-11-04 修复空点灰按钮：模板阈值保持 0.7（可用 0.998/灰 0.826，余量≥0.126），叠加按钮金色像素判据（可用 3309 / 灰 0，count=800）；灰态被颜色判据挡掉，不再靠 max_hit 硬停"
-    },
-
-    "每日任务_结束": {
-        "action": "DoNothing",
-        "next": [
-            "常规任务奖励_页面判据"
-        ],
-        "next_doc": "2026-11-11 每日领完后顺手领同一页的周常奖励，再回主界面进通行证"
-    },
-
-    "常规任务奖励_页面判据": {
-        "recognition": "OCR",
-        "expected": [
-            "常规任务"
-        ],
-        "roi": [20, 150, 180, 300],
-        "pre_wait_freezes": {
-            "time": 800,
-            "threshold": 0.95
-        },
-        "timeout": 5000,
-        "action": "DoNothing",
-        "next": [
-            "常规任务奖励_周常页签"
-        ],
-        "on_error": [
-            "常规任务奖励_回任务页"
-        ],
-        "next_doc": "判据取 docs/导航图.md 任务-日常（A）：OCR「常规任务」ROI [20,150,180,300]。不在本页则走自导航，不依赖上一段留下的页面"
-    },
-
-    "常规任务奖励_回任务页": {
-        "next": [
-            "常规任务奖励_点任务",
-            "[JumpBack]子任务_进入首页"
-        ],
-        "timeout": 45000,
-        "next_doc": "自导航：已在主界面直接点任务；不在则先回首页再点"
-    },
-
-    "常规任务奖励_点任务": {
-        "recognition": "OCR",
-        "expected": [
-            "任务"
-        ],
-        "roi": [640, 600, 120, 100],
-        "pre_wait_freezes": {
-            "time": 1000,
-            "threshold": 0.95
-        },
-        "timeout": 10000,
-        "action": "Click",
-        "post_delay": 2000,
-        "max_hit": 2,
-        "next": [
-            "常规任务奖励_页面判据"
-        ],
-        "on_error": [
-            "常规任务奖励_结束"
-        ],
-        "next_doc": "复用 领奖_进每日任务 的已验入口（OCR 任务 [640,600,120,100]）；两次仍进不去则跳过本段，按正常结束"
-    },
-
-    "常规任务奖励_周常页签": {
-        "recognition": "OCR",
-        "expected": [
-            "周常"
-        ],
-        "roi": [20, 300, 160, 40],
-        "pre_wait_freezes": {
-            "time": 800,
-            "threshold": 0.95
-        },
-        "timeout": 8000,
-        "action": "Click",
-        "post_delay": 1500,
-        "max_hit": 2,
-        "next": [
-            "常规任务奖励_周常确认"
-        ],
-        "on_error": [
-            "常规任务奖励_结束"
-        ],
-        "next_doc": "左栏「周常」ROI 取 nav_graph missions_weekly.entry（A，2026-11-05 实机）；点 OCR 框中心，不写死坐标"
-    },
-
-    "常规任务奖励_周常确认": {
-        "recognition": "OCR",
-        "expected": [
-            "每周一3点重置，点击按钮可前往或领取"
-        ],
-        "roi": [650, 185, 560, 110],
-        "pre_wait_freezes": {
-            "time": 800,
-            "threshold": 0.95
-        },
-        "timeout": 8000,
-        "action": "DoNothing",
-        "next": [
-            "常规任务奖励_周常一键领取"
-        ],
-        "on_error": [
-            "常规任务奖励_结束"
-        ],
-        "next_doc": "周常页判据取 nav_graph missions_weekly.arrival（A，实测 0.984 / 0.997）"
-    },
-
-    "常规任务奖励_周常一键领取": {
-        "recognition": {
-            "type": "And",
-            "param": {
-                "all_of": [
-                    {
-                        "sub_name": "btn",
-                        "recognition": {
-                            "type": "TemplateMatch",
-                            "param": {
-                                "template": [
-                                    "一键领取.png"
-                                ],
-                                "roi": [1000, 60, 260, 90],
-                                "threshold": 0.7
-                            }
-                        }
-                    },
-                    {
-                        "recognition": {
-                            "type": "ColorMatch",
-                            "param": {
-                                "roi": [1060, 75, 120, 55],
-                                "method": 4,
-                                "lower": [120, 85, 0],
-                                "upper": [255, 230, 125],
-                                "count": 800
-                            }
-                        }
-                    }
+          },
+          {
+            "recognition": {
+              "type": "ColorMatch",
+              "param": {
+                "roi": [
+                  1060,
+                  75,
+                  120,
+                  55
                 ],
-                "box_index": 0
+                "method": 4,
+                "lower": [
+                  120,
+                  85,
+                  0
+                ],
+                "upper": [
+                  255,
+                  230,
+                  125
+                ],
+                "count": 800
+              }
             }
-        },
-        "pre_wait_freezes": {
-            "time": 1000,
-            "threshold": 0.95
-        },
-        "timeout": 10000,
-        "action": "Click",
-        "post_delay": 1500,
-        "max_hit": 2,
-        "next": [
-            "[JumpBack]通用-遮罩处理",
-            "常规任务奖励_周常一键领取"
+          }
         ],
-        "on_error": [
-            "常规任务奖励_结束"
-        ],
-        "next_doc": "按钮判据整段复用 每日任务_一键领取（模板 一键领取.png + 金色像素闸，2026-11-01 实跑）；灰态/不存在 → 跳过本页签。领取成功必须由 通用-遮罩处理 命中「获得物品」并关闭，点按钮本身不算成功"
+        "box_index": 0
+      }
     },
-
-    "常规任务奖励_结束": {
-        "recognition": "DirectHit",
-        "action": "DoNothing",
-        "next": [
-            "领奖_每日完转通行证"
-        ],
-        "next_doc": "本段收尾：回主界面后进通行证，维持原任务后续链路不变"
+    "pre_wait_freezes": {
+      "time": 1000,
+      "threshold": 0.95
     },
-
-    "领奖_每日完转通行证": {
-        "next": [
-            "领奖_确认主界面进通行证",
-            "[JumpBack]子任务_点击首页按钮",
-            "[JumpBack]子任务_进入首页"
-        ],
-        "timeout": 45000,
-        "next_doc": "从每日任务页回主界面后进入通行证（勘探指南）"
+    "timeout": 10000,
+    "action": "Click",
+    "post_delay": 1500,
+    "max_hit": 2,
+    "next": [
+      "[JumpBack]子任务_获得物品",
+      "每日任务_领循环"
+    ],
+    "next_doc": "2026-11-04 修复空点灰按钮：模板阈值保持 0.7（可用 0.998/灰 0.826，余量≥0.126），叠加按钮金色像素判据（可用 3309 / 灰 0，count=800）；灰态被颜色判据挡掉，不再靠 max_hit 硬停"
+  },
+  "每日任务_结束": {
+    "action": "DoNothing",
+    "next": [
+      "常规任务奖励_页面判据"
+    ],
+    "next_doc": "2026-11-11 每日领完后顺手领同一页的周常奖励，再回主界面进通行证"
+  },
+  "常规任务奖励_页面判据": {
+    "recognition": "OCR",
+    "expected": [
+      "常规任务"
+    ],
+    "roi": [
+      20,
+      150,
+      180,
+      300
+    ],
+    "pre_wait_freezes": {
+      "time": 800,
+      "threshold": 0.95
     },
-
-    "领奖_确认主界面进通行证": {
-        "recognition": "OCR",
-        "expected": [
-            "补给站"
-        ],
-        "roi": [934, 582, 176, 127],
-        "pre_wait_freezes": {
-            "time": 1000,
-            "threshold": 0.95
-        },
-        "timeout": 15000,
-        "anchor": "主界面",
-        "action": "DoNothing",
-        "next": [
-            "领奖_进通行证"
-        ]
+    "timeout": 5000,
+    "action": "DoNothing",
+    "next": [
+      "常规任务奖励_周常页签"
+    ],
+    "on_error": [
+      "常规任务奖励_回任务页"
+    ],
+    "next_doc": "判据取 docs/导航图.md 任务-日常（A）：OCR「常规任务」ROI [20,150,180,300]。不在本页则走自导航，不依赖上一段留下的页面"
+  },
+  "常规任务奖励_回任务页": {
+    "next": [
+      "常规任务奖励_点任务",
+      "[JumpBack]子任务_进入首页"
+    ],
+    "timeout": 45000,
+    "next_doc": "自导航：已在主界面直接点任务；不在则先回首页再点"
+  },
+  "常规任务奖励_点任务": {
+    "recognition": "OCR",
+    "expected": [
+      "任务"
+    ],
+    "roi": [
+      640,
+      600,
+      120,
+      100
+    ],
+    "pre_wait_freezes": {
+      "time": 1000,
+      "threshold": 0.95
     },
-
-    "领奖_进通行证": {
-        "recognition": "OCR",
-        "expected": [
-            "勘探指南"
-        ],
-        "roi": [0, 80, 160, 80],
-        "pre_wait_freezes": {
-            "time": 1000,
-            "threshold": 0.95
-        },
-        "timeout": 10000,
-        "action": "Click",
-        "post_delay": 2000,
-        "next": [
-            "通行证_点任务"
-        ],
-        "on_error": [
-            "[JumpBack]子任务_进入首页"
-        ],
-        "next_doc": "3.3.1 通行证入口在主界面左侧「勘探指南」"
+    "timeout": 10000,
+    "action": "Click",
+    "post_delay": 2000,
+    "max_hit": 2,
+    "next": [
+      "常规任务奖励_页面判据"
+    ],
+    "on_error": [
+      "常规任务奖励_结束"
+    ],
+    "next_doc": "复用 领奖_进每日任务 的已验入口（OCR 任务 [640,600,120,100]）；两次仍进不去则跳过本段，按正常结束"
+  },
+  "常规任务奖励_周常页签": {
+    "recognition": "OCR",
+    "expected": [
+      "周常"
+    ],
+    "roi": [
+      20,
+      300,
+      160,
+      40
+    ],
+    "pre_wait_freezes": {
+      "time": 800,
+      "threshold": 0.95
     },
-
-    "通行证_点任务": {
-        "recognition": "OCR",
-        "expected": [
-            "任务"
-        ],
-        "roi": [950, 280, 120, 60],
-        "pre_wait_freezes": {
-            "time": 1000,
-            "threshold": 0.95
-        },
-        "timeout": 10000,
-        "action": "Click",
-        "post_delay": 1500,
-        "next": [
-            "通行证_每日阶段"
-        ],
-        "next_doc": "通行证等级页右上「任务」按钮（红点提示有可领奖励）"
+    "timeout": 8000,
+    "action": "Click",
+    "post_delay": 1500,
+    "max_hit": 2,
+    "next": [
+      "常规任务奖励_周常确认"
+    ],
+    "on_error": [
+      "常规任务奖励_结束"
+    ],
+    "next_doc": "左栏「周常」ROI 取 nav_graph missions_weekly.entry（A，2026-11-05 实机）；点 OCR 框中心，不写死坐标"
+  },
+  "常规任务奖励_周常确认": {
+    "recognition": "OCR",
+    "expected": [
+      "每周一3点重置，点击按钮可前往或领取"
+    ],
+    "roi": [
+      650,
+      185,
+      560,
+      110
+    ],
+    "pre_wait_freezes": {
+      "time": 800,
+      "threshold": 0.95
     },
-
-    "通行证_每日阶段": {
-        "next": [
-            "通行证_每日领奖励",
-            "通行证_切每周"
+    "timeout": 8000,
+    "action": "DoNothing",
+    "next": [
+      "常规任务奖励_周常一键领取",
+      "常规任务奖励_结束"
+    ],
+    "on_error": [
+      "常规任务奖励_结束"
+    ],
+    "next_doc": "周常页判据取 nav_graph missions_weekly.arrival（A，实测 0.984 / 0.997）；P-201（2026-11-25）：周常无可领时一键领取永不命中，next 里补「结束」当灰态兜底，避免 8s 超时留 Failed"
+  },
+  "常规任务奖励_周常一键领取": {
+    "recognition": {
+      "type": "And",
+      "param": {
+        "all_of": [
+          {
+            "sub_name": "btn",
+            "recognition": {
+              "type": "TemplateMatch",
+              "param": {
+                "template": [
+                  "一键领取.png"
+                ],
+                "roi": [
+                  1000,
+                  60,
+                  260,
+                  90
+                ],
+                "threshold": 0.7
+              }
+            }
+          },
+          {
+            "recognition": {
+              "type": "ColorMatch",
+              "param": {
+                "roi": [
+                  1060,
+                  75,
+                  120,
+                  55
+                ],
+                "method": 4,
+                "lower": [
+                  120,
+                  85,
+                  0
+                ],
+                "upper": [
+                  255,
+                  230,
+                  125
+                ],
+                "count": 800
+              }
+            }
+          }
         ],
-        "timeout": 30000
+        "box_index": 0
+      }
     },
-
-    "通行证_每日领奖励": {
-        "recognition": "OCR",
-        "expected": [
-            "领取奖励"
-        ],
-        "roi": [760, 190, 280, 330],
-        "pre_wait_freezes": {
-            "time": 1000,
-            "threshold": 0.95
-        },
-        "timeout": 10000,
-        "action": "Click",
-        "post_delay": 1500,
-        "max_hit": 15,
-        "next": [
-            "[JumpBack]子任务_获得物品",
-            "通行证_每日领奖励"
-        ],
-        "on_error": [
-            "通行证_切每周"
-        ],
-        "next_doc": "2026-11-04 拆分：每日阶段领完后识别失败 → on_error 切每周，不再让整任务假失败；max_hit=15 防点击未生效死循环"
+    "pre_wait_freezes": {
+      "time": 1000,
+      "threshold": 0.95
     },
-
-    "通行证_每周领奖励": {
-        "recognition": "OCR",
-        "expected": [
-            "领取奖励"
-        ],
-        "roi": [760, 190, 280, 330],
-        "pre_wait_freezes": {
-            "time": 1000,
-            "threshold": 0.95
-        },
-        "timeout": 10000,
-        "action": "Click",
-        "post_delay": 1500,
-        "max_hit": 15,
-        "next": [
-            "[JumpBack]子任务_获得物品",
-            "通行证_每周领奖励"
-        ],
-        "on_error": [
-            "通行证_切本期"
-        ],
-        "next_doc": "2026-11-04 拆分：每周阶段领完后识别失败 → on_error 切本期（本轮实跑就是卡在这里）"
+    "timeout": 10000,
+    "action": "Click",
+    "post_delay": 1500,
+    "max_hit": 2,
+    "next": [
+      "[JumpBack]通用-遮罩处理",
+      "常规任务奖励_周常领循环"
+    ],
+    "on_error": [
+      "常规任务奖励_结束"
+    ],
+    "next_doc": "按钮判据整段复用 每日任务_一键领取（模板 一键领取.png + 金色像素闸，2026-11-01 实跑）；灰态/不存在 → 由 周常确认.next 的「结束」兜底跳过本页签。领取成功后由 周常领循环 再判一次，避免自环 10s 超时（P-201，2026-11-25）"
+  },
+  "常规任务奖励_周常领循环": {
+    "next": [
+      "常规任务奖励_周常一键领取",
+      "常规任务奖励_结束"
+    ],
+    "next_doc": "P-201（2026-11-25）：照 每日任务_领循环 的写法，有可领就再点一次（一键领取 max_hit=2 仍在），无可领立即落到「结束」，不再靠自环超时"
+  },
+  "常规任务奖励_结束": {
+    "recognition": "DirectHit",
+    "action": "DoNothing",
+    "next": [
+      "领奖_每日完转通行证"
+    ],
+    "next_doc": "本段收尾：回主界面后进通行证，维持原任务后续链路不变"
+  },
+  "领奖_每日完转通行证": {
+    "next": [
+      "领奖_确认主界面进通行证",
+      "[JumpBack]子任务_点击首页按钮",
+      "[JumpBack]子任务_进入首页"
+    ],
+    "timeout": 45000,
+    "next_doc": "从每日任务页回主界面后进入通行证（勘探指南）"
+  },
+  "领奖_确认主界面进通行证": {
+    "recognition": "OCR",
+    "expected": [
+      "补给站"
+    ],
+    "roi": [
+      934,
+      582,
+      176,
+      127
+    ],
+    "pre_wait_freezes": {
+      "time": 1000,
+      "threshold": 0.95
     },
-
-    "通行证_本期领奖励": {
-        "recognition": "OCR",
-        "expected": [
-            "领取奖励"
-        ],
-        "roi": [760, 190, 280, 330],
-        "pre_wait_freezes": {
-            "time": 1000,
-            "threshold": 0.95
-        },
-        "timeout": 10000,
-        "action": "Click",
-        "post_delay": 1500,
-        "max_hit": 15,
-        "next": [
-            "[JumpBack]子任务_获得物品",
-            "通行证_本期领奖励"
-        ],
-        "on_error": [
-            "通行证_结束"
-        ],
-        "next_doc": "2026-11-04 拆分：本期阶段领完后识别失败 → on_error 直接结束本段并写完成记忆"
+    "timeout": 15000,
+    "anchor": "主界面",
+    "action": "DoNothing",
+    "next": [
+      "领奖_进通行证"
+    ]
+  },
+  "领奖_进通行证": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "pass_open",
+    "custom_action_param": {
+      "label": "领奖",
+      "entry": [
+        "勘探指南"
+      ],
+      "max_attempts": 3,
+      "max_swipes": 2,
+      "settle": 1.8
     },
-
-    "通行证_切每周": {
-        "recognition": "OCR",
-        "expected": [
-            "每周任务"
-        ],
-        "roi": [100, 200, 260, 80],
-        "pre_wait_freezes": {
-            "time": 1000,
-            "threshold": 0.95
-        },
-        "timeout": 10000,
-        "action": "Click",
-        "post_delay": 1500,
-        "next": [
-            "通行证_每周阶段"
-        ]
+    "next": [
+      "通行证_点任务"
+    ],
+    "next_doc": "P-122：入口用 pass_open 动作（左栏宽 ROI 找「勘探指南」+「基础勘探/高级勘探」复核）；入口失败不再 JumpBack 回启动链"
+  },
+  "通行证_点任务": {
+    "recognition": "OCR",
+    "expected": [
+      "任务"
+    ],
+    "roi": [
+      950,
+      280,
+      120,
+      60
+    ],
+    "pre_wait_freezes": {
+      "time": 1000,
+      "threshold": 0.95
     },
-
-    "通行证_每周阶段": {
-        "next": [
-            "通行证_每周领奖励",
-            "通行证_切本期"
-        ],
-        "timeout": 30000
+    "timeout": 10000,
+    "action": "Click",
+    "post_delay": 1500,
+    "next": [
+      "通行证_每日阶段"
+    ],
+    "next_doc": "通行证等级页右上「任务」按钮（红点提示有可领奖励）"
+  },
+  "通行证_每日阶段": {
+    "next": [
+      "通行证_每日领奖励",
+      "通行证_切每周"
+    ],
+    "timeout": 30000
+  },
+  "通行证_每日领奖励": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "pass_claim",
+    "custom_action_param": {
+      "stage": "通行证每日",
+      "labels": [
+        "全部领取",
+        "领取奖励"
+      ],
+      "max_rounds": 6,
+      "settle": 1.2,
+      "first": true
     },
-
-    "通行证_切本期": {
-        "recognition": "OCR",
-        "expected": [
-            "本期任务"
-        ],
-        "roi": [100, 290, 260, 90],
-        "pre_wait_freezes": {
-            "time": 1000,
-            "threshold": 0.95
-        },
-        "timeout": 10000,
-        "action": "Click",
-        "post_delay": 1500,
-        "next": [
-            "通行证_本期阶段"
-        ]
+    "next": [
+      "通行证_切每周"
+    ],
+    "next_doc": "2026-11-25 P-122：改为 pass_claim 整屏找「全部领取/领取奖励」（旧 ROI [760,190,280,330] 覆盖不到实帧按钮 (1130,304,91,28)，恒不命中 10s 超时后被 on_error 吞成 succeeded）；领没领到由「获得物品」弹窗阳性复核，动作恒返回 True 不再用 on_error 兜"
+  },
+  "通行证_每周领奖励": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "pass_claim",
+    "custom_action_param": {
+      "stage": "通行证每周",
+      "labels": [
+        "全部领取",
+        "领取奖励"
+      ],
+      "max_rounds": 6,
+      "settle": 1.2
     },
-
-    "通行证_本期阶段": {
-        "next": [
-            "通行证_本期领奖励",
-            "通行证_结束"
-        ],
-        "timeout": 30000
+    "next": [
+      "通行证_切本期"
+    ],
+    "next_doc": "2026-11-25 P-122：同每日阶段，DirectHit+Custom pass_claim；按钮是常驻元素，领不到时记 skip/unconfirmed 事件而不是超时失败"
+  },
+  "通行证_本期领奖励": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "pass_claim",
+    "custom_action_param": {
+      "stage": "通行证本期",
+      "labels": [
+        "全部领取",
+        "领取奖励"
+      ],
+      "max_rounds": 6,
+      "settle": 1.2
     },
-
-    "通行证_结束": {
-        "action": "DoNothing",
-        "next": [
-            "领奖_免费礼包段"
-        ],
-        "next_doc": "2026-11-21 合并：通行证领完后接商店每日免费礼包段，再写记忆完成/回主界面读资源（资源统计必须在主界面才能读到顶栏）"
+    "next": [
+      "通行证_结束"
+    ],
+    "next_doc": "2026-11-25 P-122：同每日阶段；本期领完直接结束本段并写完成记忆"
+  },
+  "通行证_切每周": {
+    "recognition": "OCR",
+    "expected": [
+      "每周任务"
+    ],
+    "roi": [
+      100,
+      200,
+      260,
+      80
+    ],
+    "pre_wait_freezes": {
+      "time": 1000,
+      "threshold": 0.95
     },
-
-    "领奖_免费礼包段": {
-        "timeout": 120000,
-        "next": [
-            "[JumpBack]子任务_关闭公告",
-            "[JumpBack]子任务_关闭周年公告",
-            "礼包_每日免费",
-            "补给站_进入",
-            "[JumpBack]子任务_进入首页"
-        ],
-        "on_error": [
-            "领奖_免费礼包跳过"
-        ],
-        "next_doc": "2026-11-21 合并：原《商店购买_每日免费礼包》作为领取奖励的内部步骤，排在邮箱/每日/通行证之后；本段失败只跳过，不影响已完成的领取。链路沿用 3.3.1 实机验证节点"
+    "timeout": 10000,
+    "action": "Click",
+    "post_delay": 1500,
+    "next": [
+      "通行证_每周阶段"
+    ]
+  },
+  "通行证_每周阶段": {
+    "next": [
+      "通行证_每周领奖励",
+      "通行证_切本期"
+    ],
+    "timeout": 30000
+  },
+  "通行证_切本期": {
+    "recognition": "OCR",
+    "expected": [
+      "本期任务"
+    ],
+    "roi": [
+      100,
+      290,
+      260,
+      90
+    ],
+    "pre_wait_freezes": {
+      "time": 1000,
+      "threshold": 0.95
     },
-
-    "领奖_免费礼包跳过": {
-        "recognition": "DirectHit",
-        "action": "Custom",
-        "custom_action": "task_skip",
-        "custom_action_param": {
-            "reason": "每日免费礼包：入口/礼包页未就绪或免费状态未确认，未购买，跳过本段继续收尾"
-        },
-        "next": [
-            "领奖_记忆完成"
-        ],
-        "next_doc": "付费闸只允许朝「不买」方向失败：不点购买、不点确认，记 WARNING 后继续收尾"
+    "timeout": 10000,
+    "action": "Click",
+    "post_delay": 1500,
+    "next": [
+      "通行证_本期阶段"
+    ]
+  },
+  "通行证_本期阶段": {
+    "next": [
+      "通行证_本期领奖励",
+      "通行证_结束"
+    ],
+    "timeout": 30000
+  },
+  "通行证_结束": {
+    "action": "DoNothing",
+    "next": [
+      "领奖_免费礼包段"
+    ],
+    "next_doc": "2026-11-21 合并：通行证领完后接商店每日免费礼包段，再写记忆完成/回主界面读资源（资源统计必须在主界面才能读到顶栏）"
+  },
+  "领奖_免费礼包段": {
+    "timeout": 120000,
+    "next": [
+      "[JumpBack]子任务_关闭公告",
+      "[JumpBack]子任务_关闭周年公告",
+      "礼包_每日免费",
+      "补给站_进入",
+      "[JumpBack]子任务_进入首页"
+    ],
+    "on_error": [
+      "领奖_免费礼包跳过"
+    ],
+    "next_doc": "2026-11-21 合并：原《商店购买_每日免费礼包》作为领取奖励的内部步骤，排在邮箱/每日/通行证之后；本段失败只跳过，不影响已完成的领取。链路沿用 3.3.1 实机验证节点"
+  },
+  "领奖_免费礼包跳过": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "task_skip",
+    "custom_action_param": {
+      "reason": "每日免费礼包：入口/礼包页未就绪或免费状态未确认，未购买，跳过本段继续收尾"
     },
-
-    "补给站_进入": {
-        "recognition": "OCR",
-        "expected": [
-            "补给站"
-        ],
-        "roi": [1008, 593, 111, 118],
-        "pre_wait_freezes": {
-            "time": 1000,
-            "threshold": 0.95
-        },
-        "timeout": 10000,
-        "action": "Click",
-        "max_hit": 5,
-        "next": [
-            "礼包_每日免费",
-            "补给站_进入"
-        ],
-        "next_doc": "2026-11-02 假成功整治：自转无界时若反复点击不进商店会死循环；max_hit=5 封顶"
+    "next": [
+      "领奖_记忆完成"
+    ],
+    "next_doc": "付费闸只允许朝「不买」方向失败：不点购买、不点确认，记 WARNING 后继续收尾"
+  },
+  "补给站_进入": {
+    "recognition": "OCR",
+    "expected": [
+      "补给站"
+    ],
+    "roi": [
+      1008,
+      593,
+      111,
+      118
+    ],
+    "pre_wait_freezes": {
+      "time": 1000,
+      "threshold": 0.95
     },
-
-    "礼包_每日免费": {
-        "recognition": "OCR",
-        "expected": [
-            "礼包"
-        ],
-        "roi": [20, 325, 203, 81],
-        "pre_wait_freezes": {
-            "time": 1000,
-            "threshold": 0.95
-        },
-        "timeout": 10000,
-        "action": "Click",
-        "post_delay": 2000,
-        "next": [
-            "礼包_免费",
-            "礼包_已领取",
-            "礼包_退出"
-        ]
+    "timeout": 10000,
+    "action": "Click",
+    "max_hit": 5,
+    "next": [
+      "礼包_每日免费",
+      "补给站_进入"
+    ],
+    "next_doc": "2026-11-02 假成功整治：自转无界时若反复点击不进商店会死循环；max_hit=5 封顶"
+  },
+  "礼包_每日免费": {
+    "recognition": "OCR",
+    "expected": [
+      "礼包"
+    ],
+    "roi": [
+      20,
+      325,
+      203,
+      81
+    ],
+    "pre_wait_freezes": {
+      "time": 1000,
+      "threshold": 0.95
     },
-
-    "礼包_免费": {
-        "recognition": "OCR",
-        "expected": "免费",
-        "roi": [255, 580, 990, 68],
-        "pre_wait_freezes": {
-            "time": 1000,
-            "threshold": 0.95
-        },
-        "timeout": 10000,
-        "action": "Click",
-        "post_delay": 1000,
-        "next": [
-            "礼包_价格闸",
-            "礼包_免费确认"
-        ],
-        "on_error": [
-            "礼包_未确认免费"
-        ],
-        "next_doc": "2026-11-04 付费闸 fail-closed：出现价格→退出；无价格也必须由「礼包_免费确认」阳性识别到「免费」才允许购买；两闸都判不出→不购买并跳过"
+    "timeout": 10000,
+    "action": "Click",
+    "post_delay": 2000,
+    "next": [
+      "礼包_免费",
+      "礼包_已领取"
+    ],
+    "on_error": [
+      "礼包_未确认免费"
+    ],
+    "next_doc": "P-217 堵假成功通道：原 next 末尾的「礼包_退出」兜底会让没买到也走通用出口（本任务里被改道到任务完成）；识别不到礼包卡时改为不购买跳过，与「已领取」并列不阻塞领取奖励主任务"
+  },
+  "礼包_免费": {
+    "recognition": "OCR",
+    "expected": "免费",
+    "roi": [
+      255,
+      580,
+      990,
+      68
+    ],
+    "pre_wait_freezes": {
+      "time": 1000,
+      "threshold": 0.95
     },
-
-    "礼包_价格闸": {
-        "recognition": "OCR",
-        "expected": ["¥", "$", "元", "充值"],
-        "roi": [700, 480, 340, 130],
-        "pre_wait_freezes": {
-            "time": 1000,
-            "threshold": 0.95
-        },
-        "timeout": 10000,
-        "action": "DoNothing",
-        "next": [
-            "礼包_退出"
-        ],
-        "on_error": [
-            "礼包_未确认免费"
-        ],
-        "next_doc": "2026-11-03 价格否定闸：按钮区域出现 ¥/$/元/充值 时退出（不买）；判不出价格同样不购买"
+    "timeout": 10000,
+    "action": "Click",
+    "post_delay": 1000,
+    "next": [
+      "礼包_详情闸"
+    ],
+    "on_error": [
+      "礼包_未确认免费"
+    ],
+    "next_doc": "P-229：点完「免费」先过 礼包_详情闸（确认详情弹窗真的打开）再进两个售价闸。2026-11-26 22:09 实拍：点完 2s 后仍在列表页，原 next 直接进售价闸时 ROI 落在列表页上，读到的不是详情售价行。P-217 的 fail-closed 分工不变：礼包_价格闸 否定 → 礼包_售价免费 阳性确认 → 才点购买"
+  },
+  "礼包_详情闸": {
+    "recognition": "OCR",
+    "expected": [
+      "售价",
+      "购买内容"
+    ],
+    "roi": [
+      700,
+      175,
+      300,
+      140
+    ],
+    "pre_wait_freezes": {
+      "time": 800,
+      "threshold": 0.95
     },
-
-    "礼包_免费确认": {
-        "recognition": "OCR",
-        "expected": ["免费"],
-        "roi": [700, 480, 340, 130],
-        "timeout": 10000,
-        "action": "DoNothing",
-        "next": [
-            "礼包_购买"
-        ],
-        "on_error": [
-            "礼包_未确认免费"
-        ],
-        "next_doc": "2026-11-04 付费闸阳性确认：价格闸判不出价格后，必须再识别到「免费」才继续点购买；识别不到即不买"
+    "timeout": 8000,
+    "action": "DoNothing",
+    "next": [
+      "礼包_价格闸",
+      "礼包_售价免费"
+    ],
+    "on_error": [
+      "礼包_免费重试"
+    ],
+    "next_doc": "P-229 详情打开确认闸：2026-11-26 22:09 实拍点完「免费」后 2s 内详情弹窗没打开（三帧 0004/0005/0006 字节完全相同，画面一直是列表页）。此时若直接进两个售价闸，ROI 落在列表页上读到的不是详情售价行。这里只在弹窗里同时读到「售价」与「购买内容」才放行（离线实测 full.png 命中、列表帧 0006 不命中）；读不到只允许重试一次，绝不盲点购买"
+  },
+  "礼包_免费重试": {
+    "recognition": "OCR",
+    "expected": "免费",
+    "roi": [
+      255,
+      580,
+      990,
+      68
+    ],
+    "pre_wait_freezes": {
+      "time": 500,
+      "threshold": 0.95
     },
-
-    "礼包_未确认免费": {
-        "recognition": "DirectHit",
-        "action": "Custom",
-        "custom_action": "task_skip",
-        "custom_action_param": {
-            "reason": "每日免费礼包：价格闸既未确认价格也未确认免费，拒绝购买，跳过本段"
-        },
-        "next": [
-            "领奖_记忆完成"
-        ],
-        "next_doc": "2026-11-21 合并：保留 fail-closed（绝不点购买），但不让礼包段的不确定状态拖垮整条领取奖励，记 WARNING 后继续收尾"
+    "timeout": 8000,
+    "action": "Click",
+    "post_delay": 1200,
+    "next": [
+      "礼包_详情闸重试"
+    ],
+    "on_error": [
+      "礼包_未确认免费"
+    ],
+    "next_doc": "P-229 只重试一次：详情没打开时再点一次「免费」（沿用能读到免费档卡上文字的 ROI [255,580,990,68]），点完不进售价闸、先去 礼包_详情闸重试 复核详情；连「免费」都读不到就直接走 礼包_未确认免费（fail-closed，不购买）"
+  },
+  "礼包_详情闸重试": {
+    "recognition": "OCR",
+    "expected": [
+      "售价",
+      "购买内容"
+    ],
+    "roi": [
+      700,
+      175,
+      300,
+      140
+    ],
+    "pre_wait_freezes": {
+      "time": 800,
+      "threshold": 0.95
     },
-
-    "礼包_购买": {
-        "recognition": "OCR",
-        "expected": [
-            "购买"
-        ],
-        "roi": [758, 513, 191, 75],
-        "pre_wait_freezes": {
-            "time": 1000,
-            "threshold": 0.95
-        },
-        "timeout": 10000,
-        "action": "Click",
-        "post_delay": 1000,
-        "next": [
-            "[JumpBack]子任务_获得物品",
-            "礼包_退出"
-        ],
-        "next_doc": "免费礼包的购买确认按钮；点击识别框中心，替代上游绝对坐标 target"
+    "timeout": 8000,
+    "action": "DoNothing",
+    "next": [
+      "礼包_价格闸",
+      "礼包_售价免费"
+    ],
+    "on_error": [
+      "礼包_未确认免费"
+    ],
+    "next_doc": "P-229 重试后的详情确认：与 礼包_详情闸 同 ROI/同 expected；重试后详情仍没打开就到这里为止——fail-closed 走 礼包_未确认免费（独立任务里 override 到 礼包_未完成，不写 FreeGift 记忆），不点购买"
+  },
+  "礼包_价格闸": {
+    "recognition": "OCR",
+    "expected": [
+      "¥",
+      "￥",
+      "\\$",
+      "元",
+      "充值"
+    ],
+    "roi": [
+      706,
+      216,
+      342,
+      48
+    ],
+    "pre_wait_freezes": {
+      "time": 1000,
+      "threshold": 0.95
     },
-
-    "礼包_已领取": {
-        "recognition": "TemplateMatch",
-        "template": "StartUp/NoForFree.png",
-        "roi": [200, 620, 200, 100],
-        "pre_wait_freezes": {
-            "time": 1000,
-            "threshold": 0.95
-        },
-        "timeout": 10000,
-        "action": "DoNothing",
-        "next": [
-            "礼包_退出"
-        ],
-        "next_doc": "今日免费礼包已领：免费礼包从列表消失，第一位变为付费礼包（¥6），以付费价格符号作为已领取锚点（模板 2026-11-01 实机重裁，匹配 1.000）"
+    "timeout": 10000,
+    "action": "DoNothing",
+    "next": [
+      "礼包_退出"
+    ],
+    "on_error": [
+      "礼包_未确认免费"
+    ],
+    "next_doc": "P-217 价格否定闸：ROI 从「购买」按钮区改到详情弹窗的售价值那一行（1280×720 实测 x706-1048/y216-264，含「免费」文字且不压「售价」标签与「购买内容」）；expected 里的 $ 已从裸写改为正则转义 \\$ —— 裸 $ 是行尾锚点，对任意文本恒真，正是 2026-11-26 假成功（OCR 只读到「购买」却判命中）的根因。售价行出现 ¥/\\$/元/充值 时退出（不买）；判不出价格同样不购买。P-229：expected 补全角 ￥（U+FFE5）—— 游戏内 ¥ 被 OCR 读成全角 ￥，原来的半角 ¥ 对真实字形是死字（离线实测 0006 帧：¥ 不命中、￥ 命中），只加严不放松"
+  },
+  "礼包_售价免费": {
+    "recognition": "OCR",
+    "expected": [
+      "免费"
+    ],
+    "roi": [
+      706,
+      216,
+      342,
+      48
+    ],
+    "pre_wait_freezes": {
+      "time": 500,
+      "threshold": 0.95
     },
-
-    "礼包_退出": {
-        "next": [
-            "领奖_记忆完成"
-        ],
-        "next_doc": "2026-11-21 合并：礼包段结束直接进入记忆完成，资源差值由领取奖励任务级 before/after 统计"
-    }
+    "timeout": 10000,
+    "action": "DoNothing",
+    "next": [
+      "礼包_购买"
+    ],
+    "on_error": [
+      "礼包_未确认免费"
+    ],
+    "next_doc": "P-217 付费闸阳性确认（取代原「礼包_免费确认」）：与价格闸同 ROI，打在详情弹窗「售价」值那一行（实测「免费」文字 x726-771/y227-248），阳性读到「免费」才继续点购买。原节点 ROI [700,480,340,130] 在「购买」按钮区，那里永远读不到售价文本，即使价格闸修好链路也走不到购买"
+  },
+  "礼包_未确认免费": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "task_skip",
+    "custom_action_param": {
+      "reason": "每日免费礼包：售价行既未确认价格也未确认「免费」，拒绝购买，跳过本段"
+    },
+    "next": [
+      "领奖_记忆完成"
+    ],
+    "next_doc": "2026-11-21 合并：保留 fail-closed（绝不点购买），但不让礼包段的不确定状态拖垮整条领取奖励，记 WARNING 后继续收尾。P-217：本节点是全部「没买到」出口的汇合点（价格闸命中/售价非免费/售价读不出/礼包卡没识别到），独立任务里被 override 到 礼包_未完成（task_skip，不写 FreeGift 记忆）"
+  },
+  "礼包_购买": {
+    "recognition": "OCR",
+    "expected": [
+      "购买"
+    ],
+    "roi": [
+      758,
+      513,
+      191,
+      75
+    ],
+    "pre_wait_freezes": {
+      "time": 1000,
+      "threshold": 0.95
+    },
+    "timeout": 10000,
+    "action": "Click",
+    "post_delay": 1000,
+    "next": [
+      "[JumpBack]子任务_获得物品",
+      "礼包_退出"
+    ],
+    "next_doc": "免费礼包的购买确认按钮；点击识别框中心，替代上游绝对坐标 target"
+  },
+  "礼包_已领取": {
+    "recognition": "OCR",
+    "expected": [
+      "￥",
+      "¥"
+    ],
+    "roi": [
+      250,
+      565,
+      205,
+      85
+    ],
+    "pre_wait_freezes": {
+      "time": 1000,
+      "threshold": 0.95
+    },
+    "timeout": 10000,
+    "action": "DoNothing",
+    "next": [
+      "礼包_退出"
+    ],
+    "on_error": [
+      "礼包_未确认免费"
+    ],
+    "next_doc": "P-229 改成内容判据：看列表第一张卡的售价行（1280 基准 x250-455 / y565-650，只盖首卡）。读到付费货币符号 ￥/¥ ⇒ 首卡已经是付费礼包、今天的免费档不在列表上 ⇒ 判今日已领，直接退出（独立任务 override 到 礼包_未完成，不写 FreeGift 记忆）。读不到 ⇒ on_error 走 礼包_未确认免费，绝不因此点购买（fail-closed）。原实现是 TemplateMatch StartUp/NoForFree.png（55x40 的灰底白横条，不是礼包专属锚点），ROI [200,620,200,100] 在列表页底部命中通用装饰白条，2026-11-26 22:09 就是这样在没读到任何「已领取」内容的情况下跳过了领取。离线实测（tools/ocr_screenshot.py）：0006 帧首卡 ￥6 命中、full.png（免费未领）不命中；游戏内 ¥ 被 OCR 读成全角 ￥，故两个码位都要写"
+  },
+  "礼包_退出": {
+    "next": [
+      "领奖_记忆完成"
+    ],
+    "next_doc": "2026-11-21 合并：礼包段结束直接进入记忆完成，资源差值由领取奖励任务级 before/after 统计"
+  }
 }

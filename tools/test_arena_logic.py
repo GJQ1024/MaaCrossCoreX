@@ -1,8 +1,21 @@
 # -*- coding: utf-8 -*-
-"""Pure decision tests for arena stop, refresh, and challenge rules."""
+"""Pure decision tests for arena stop, refresh, and challenge rules.
 
+本文件有 31 条可执行用例（test_01 .. test_31），覆盖原先全塞在 main() 里的
+125 条 assert 语句：断言文本一条未改、执行顺序未变，只是按行为分组搬进了
+无参数的模块级 test_* 函数，让 tools/run_agent_tests.py（以及 pytest）
+能真正收集并执行它们。
+
+共享前置构造（ArenaLoop 实例、interface.json 的下拉定义、_row/_opts 辅助）
+只在第一次用到时构造一次，不随用例拆分重复执行。
+"""
+
+from __future__ import annotations
+
+import json
 import os
 import sys
+import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,16 +72,64 @@ def check(expected, *, simulations, refreshes, candidate_ok, repeat=REPEAT_ZERO,
     assert actual == expected, (expected, actual)
 
 
-def main():
+# --- 共享前置构造：每个只建一次 -------------------------------------------
+
+_LOOP: ArenaLoop | None = None
+_INTERFACE: tuple[dict, list[str]] | None = None
+
+
+def _loop() -> ArenaLoop:
+    """全文件共用一个 ArenaLoop 实例（选项读取发生在调用时，可在用例内改环境变量）。"""
+    global _LOOP
+    if _LOOP is None:
+        _LOOP = ArenaLoop()
+    return _LOOP
+
+
+def _interface() -> tuple[dict, list[str]]:
+    """assets/interface.json 与「刷新次数放宽阈值」的 cases 名单，只读一次。"""
+    global _INTERFACE
+    if _INTERFACE is None:
+        iface = json.loads((ROOT / "assets" / "interface.json").read_text(encoding="utf-8-sig"))
+        cases = [c["name"] for c in iface["option"]["刷新次数放宽阈值"]["cases"]]
+        _INTERFACE = (iface, cases)
+    return _INTERFACE
+
+
+def _row(idx, power, points):
+    return {"index": idx, "power": power, "points": points}
+
+
+def _opts(name, value):
+    return {name: {"data": {name: value}}}
+
+
+def _clear_arena_env() -> None:
+    """把上一轮可能残留的 ARENA_* 环境变量清掉（环境变量类用例的前置）。"""
+    for key in ("PI_可挑战的最高战力", "ARENA_MAX_POWER", "PI_最低挑战积分",
+                "ARENA_MIN_POINTS", "PI_放宽后的最低积分", "ARENA_FALLBACK_POINTS",
+                "PI_刷新次数放宽阈值", "ARENA_FALLBACK_REFRESH"):
+        os.environ.pop(key, None)
+
+
+# --- 用例 -------------------------------------------------------------------
+
+def test_01_bounded_sleep_seconds() -> None:
     assert bounded_sleep_seconds(-0.000001) == 0.0
     assert bounded_sleep_seconds(0.05) == 0.05
     assert bounded_sleep_seconds(1.0) == 0.1
+
+
+def test_02_decide_action_basic_paths() -> None:
     check(ACTION_STOP_SIM_EMPTY, simulations=0, refreshes=15, candidate_ok=True)
     check(ACTION_RETRY_COUNTER, simulations=None, refreshes=15, candidate_ok=True)
     check(ACTION_CHALLENGE, simulations=3, refreshes=0, candidate_ok=True)
     check(ACTION_RETRY_COUNTER, simulations=3, refreshes=None, candidate_ok=False)
     check(ACTION_REFRESH, simulations=3, refreshes=2, candidate_ok=False)
     check(ACTION_STOP_REFRESH_EMPTY, simulations=3, refreshes=0, candidate_ok=False)
+
+
+def test_03_decide_action_repeat_and_target() -> None:
     check(
         ACTION_CHALLENGE,
         simulations=3,
@@ -87,9 +148,12 @@ def main():
         challenged=1,
         target=1,
     )
+
+
+def test_04_arena_list_and_defeat_detection() -> None:
+    loop = _loop()
     arena = _RecognitionContext({"ArenaPageTitle": True, "ArenaDeployButton": True})
     partial = _RecognitionContext({"ArenaPageTitle": True, "ArenaDeployButton": False})
-    loop = ArenaLoop()
     assert loop._is_arena_list(arena, object()) is True
     counter_only = _RecognitionContext({"ArenaReadRefresh": True})
     assert loop._is_arena_list(counter_only, object()) is False
@@ -99,6 +163,8 @@ def main():
     assert loop._is_defeat_page(defeat, object()) is True
     assert loop._is_arena_list(defeat, object()) is False
 
+
+def test_05_arena_row_layout() -> None:
     # --- 三位对手的行定义（2026-11-02 重测：战力 ROI 收窄，见 arena_loop.py 注释）---
     assert ARENA_ROW_COUNT == 3
     assert ARENA_ROW_HEIGHT == 243
@@ -111,12 +177,18 @@ def main():
         assert row["power_roi"] == [1520, 215 + shift, 140, 50], row
         assert row["points_roi"] == [1693, 211 + shift, 164, 70], row
         assert row["select"] == (720, 335 + shift), row
+
+
+def test_06_arena_row_falls_back_to_first() -> None:
     # 越界与非法入参回落到第一位，不允许 KeyError
+    r1 = arena_row(1)
     assert arena_row(0) is r1
     assert arena_row(4) is r1
     assert arena_row(None) is r1
     assert arena_row("x") is r1
 
+
+def test_07_candidate_meets_requirements() -> None:
     # --- 战力 + 积分判定（战力不再依赖己方战力；积分门槛由参数给出）---
     assert candidate_meets_requirements(20000, 19885, 30, 26) is True
     assert candidate_meets_requirements(20000, 20000, 30, 26) is True, "等于上限应可挑战"
@@ -128,6 +200,8 @@ def main():
     assert candidate_meets_requirements(20000, 1000, None, 26) is True, "积分缺失时只按战力"
     assert candidate_meets_requirements(1000, 19885, 30, 26) is False
 
+
+def test_08_fallback_threshold_by_refresh() -> None:
     # --- 兜底触发：剩余刷新次数 <= 阈值 ---
     assert allows_fallback_row(5, None) is False, "从不"
     assert allows_fallback_row(5, 9) is True, "5 <= 9"
@@ -137,6 +211,8 @@ def main():
     assert allows_fallback_row(None, 9) is False, "刷新次数没读到不放行"
     assert allows_fallback_row(5, "坏值") is False
 
+
+def test_09_fallback_threshold_remaining_challenges() -> None:
     # --- 兜底触发：剩余挑战次数模式 ---
     assert allows_fallback_row(2, FALLBACK_REMAINING, 3) is True, "2 <= 剩余挑战3"
     assert allows_fallback_row(3, FALLBACK_REMAINING, 3) is True, "等于也放行"
@@ -146,29 +222,39 @@ def main():
     assert allows_fallback_row(2, FALLBACK_REMAINING, None) is False, "剩余挑战没读到不放行"
     assert allows_fallback_row(2, FALLBACK_REMAINING, 0) is False, "剩余挑战为0时2>0"
 
-    # --- 位次选择：两段式 ---
-    def _row(idx, power, points):
-        return {"index": idx, "power": power, "points": points}
 
+def test_10_challenge_row_first_when_eligible() -> None:
+    # --- 位次选择：两段式 ---
     # 第一段：第 1 位达标就直接打，fallback 参数给不给都一样
     only1 = {1: _row(1, 19885, 30)}
     assert choose_challenge_row(only1, 20000, 26) == 1
     assert choose_challenge_row(only1, 20000, 26, 20) == 1
 
+
+def test_11_challenge_row_skips_without_fallback() -> None:
     # 第 1 位不达标且没进兜底（fallback_points=None）-> 不挑战
     allrows = {1: _row(1, 99999, 30), 2: _row(2, 19885, 30), 3: _row(3, 19000, 30)}
     assert choose_challenge_row(allrows, 20000, 26) is None
 
+
+def test_12_challenge_row_fallback_second() -> None:
     # 进了兜底 -> 按 1 -> 2 -> 3 找第一个满足放宽门槛的
+    allrows = {1: _row(1, 99999, 30), 2: _row(2, 19885, 30), 3: _row(3, 19000, 30)}
     assert choose_challenge_row(allrows, 20000, 26, 20) == 2
 
+
+def test_13_challenge_row_fallback_prefers_first() -> None:
     fallback_first = {1: _row(1, 18000, 22), 2: _row(2, 19000, 30), 3: _row(3, 19500, 30)}
     assert choose_challenge_row(fallback_first, 20000, 26, 20) == 1, \
         "兜底阶段第 1 位依然是首选（放宽后它达标就打它）"
 
+
+def test_14_challenge_row_fallback_third() -> None:
     third_only = {1: _row(1, 99999, 30), 2: _row(2, 88888, 30), 3: _row(3, 19000, 30)}
     assert choose_challenge_row(third_only, 20000, 26, 20) == 3
 
+
+def test_15_challenge_row_power_cap() -> None:
     # 战力上限对每一位都生效
     over_cap = {1: _row(1, 99999, 30), 2: _row(2, 88888, 30), 3: _row(3, 23237, 30)}
     assert choose_challenge_row(over_cap, 20000, 26, 20) is None
@@ -177,13 +263,19 @@ def main():
     none_ok = {1: _row(1, 99999, 30), 2: _row(2, 88888, 30), 3: _row(3, 77777, 30)}
     assert choose_challenge_row(none_ok, 20000, 26, 20) is None
 
+
+def test_16_challenge_row_needs_rows() -> None:
     # 第 2、3 位还没读（rows 里没有）时不能误判
     assert choose_challenge_row({1: _row(1, 99999, 30)}, 20000, 26, 20) is None
 
+
+def test_17_challenge_row_needs_points() -> None:
     # 兜底门槛也不达标 -> 不挑战
     low_points = {1: _row(1, 99999, 30), 2: _row(2, 19885, 5), 3: _row(3, 19000, 5)}
     assert choose_challenge_row(low_points, 20000, 26, 20) is None
 
+
+def test_18_challenge_row_real_screen() -> None:
     # 实机场景（2026-09-12 截图）：2/3位战力 19885/23237、积分 +23/+21
     real = {1: _row(1, 662, 10), 2: _row(2, 19885, 23), 3: _row(3, 23237, 21)}
     assert choose_challenge_row(real, 20000, 26, 20) == 2, \
@@ -192,25 +284,34 @@ def main():
     assert choose_challenge_row(real, 20000, 25) is None, \
         "第1位只有 10 分，主门槛 25 也不达标"
 
+
+def test_19_option_defaults() -> None:
     # --- 选项解析 ---
     assert MAX_POWER_DEFAULT == 20000
     assert MIN_POINTS_DEFAULT == 26
     assert FALLBACK_POINTS_DEFAULT == 20
     assert FALLBACK_MAX == 15
+
+
+def test_20_parse_max_power() -> None:
+    loop = _loop()
     assert loop._parse_max_power("20000") == 20000
     assert loop._parse_max_power("") == MAX_POWER_DEFAULT, "空值回落默认"
     assert loop._parse_max_power(None) == MAX_POWER_DEFAULT
     assert loop._parse_max_power("abc") == MAX_POWER_DEFAULT
     assert loop._parse_max_power("0") == 0
 
-    def _opts(name, value):
-        return {name: {"data": {name: value}}}
 
+def test_21_parse_int_option() -> None:
+    loop = _loop()
     assert loop._parse_int_option(_opts("放宽后的最低积分", "20"), "放宽后的最低积分", 20) == 20
     assert loop._parse_int_option(_opts("放宽后的最低积分", ""), "放宽后的最低积分", 20) == 20
     assert loop._parse_int_option(_opts("放宽后的最低积分", "x"), "放宽后的最低积分", 20) == 20
     assert loop._parse_int_option({}, "放宽后的最低积分", 20) == 20
 
+
+def test_22_parse_min_points() -> None:
+    loop = _loop()
     # 最低挑战积分已改为 26/28 下拉框
     assert MIN_POINTS_CHOICES == (26, 28)
     assert MIN_POINTS_DEFAULT == 26
@@ -221,15 +322,19 @@ def main():
     assert loop._parse_min_points({"最低挑战积分": {"index": -1}}) == MIN_POINTS_DEFAULT
     assert loop._parse_min_points({"最低挑战积分": {"index": "x"}}) == MIN_POINTS_DEFAULT
 
-    for key in ("PI_可挑战的最高战力", "ARENA_MAX_POWER", "PI_最低挑战积分",
-                "ARENA_MIN_POINTS", "PI_放宽后的最低积分", "ARENA_FALLBACK_POINTS",
-                "PI_刷新次数放宽阈值", "ARENA_FALLBACK_REFRESH"):
-        os.environ.pop(key, None)
+
+def test_23_env_max_power() -> None:
+    loop = _loop()
+    _clear_arena_env()
     os.environ["ARENA_MAX_POWER"] = "15000"
     assert loop._max_power() == 15000
     os.environ["ARENA_MAX_POWER"] = "乱写"
     assert loop._max_power() == MAX_POWER_DEFAULT
     os.environ.pop("ARENA_MAX_POWER", None)
+
+
+def test_24_env_min_points() -> None:
+    loop = _loop()
     os.environ["ARENA_MIN_POINTS"] = "28"
     assert loop._min_points() == 28
     os.environ["ARENA_MIN_POINTS"] = "26"
@@ -239,9 +344,17 @@ def main():
     os.environ["ARENA_MIN_POINTS"] = "乱写"
     assert loop._min_points() == MIN_POINTS_DEFAULT
     os.environ.pop("ARENA_MIN_POINTS", None)
+
+
+def test_25_env_fallback_points() -> None:
+    loop = _loop()
     os.environ["ARENA_FALLBACK_POINTS"] = "18"
     assert loop._fallback_points() == 18
     os.environ.pop("ARENA_FALLBACK_POINTS", None)
+
+
+def test_26_env_fallback_refresh() -> None:
+    loop = _loop()
     os.environ["ARENA_FALLBACK_REFRESH"] = "从不"
     assert loop._fallback_threshold() is None
     os.environ["ARENA_FALLBACK_REFRESH"] = "9"
@@ -252,6 +365,9 @@ def main():
     assert loop._fallback_threshold() is None
     os.environ.pop("ARENA_FALLBACK_REFRESH", None)
 
+
+def test_27_parse_threshold() -> None:
+    loop = _loop()
     # 下拉 index 解析：0=从不，1=剩余挑战次数，2..16 -> 1..15
     assert loop._parse_threshold({}) is None
     assert loop._parse_threshold({"刷新次数放宽阈值": {"index": 0}}) is None
@@ -262,6 +378,9 @@ def main():
     assert loop._parse_threshold({"刷新次数放宽阈值": {"index": 99}}) == FALLBACK_MAX
     assert loop._parse_threshold({"刷新次数放宽阈值": {"index": "x"}}) is None
 
+
+def test_28_env_fallback_remaining() -> None:
+    loop = _loop()
     # 环境变量路径也要认「剩余挑战次数」
     os.environ["ARENA_FALLBACK_REFRESH"] = FALLBACK_REMAINING
     assert loop._fallback_threshold() == FALLBACK_REMAINING
@@ -269,10 +388,11 @@ def main():
     assert loop._fallback_threshold() == 2
     os.environ.pop("ARENA_FALLBACK_REFRESH", None)
 
+
+def test_29_interface_cases_match() -> None:
+    loop = _loop()
     # interface.json 的 cases 顺序必须与 _parse_threshold 的映射一致
-    import json as _json
-    _iface = _json.loads((ROOT / "assets" / "interface.json").read_text(encoding="utf-8-sig"))
-    _cases = [c["name"] for c in _iface["option"]["刷新次数放宽阈值"]["cases"]]
+    _iface, _cases = _interface()
     assert _cases == ["从不", "剩余挑战次数"] + [str(i) for i in range(1, 16)], _cases
     # 最低挑战积分的下拉必须与 MIN_POINTS_CHOICES 一一对应
     _mp = _iface["option"]["最低挑战积分"]
@@ -286,6 +406,10 @@ def main():
             FALLBACK_REMAINING if _name == "剩余挑战次数" else int(_name))
         assert _got == _want, (_idx, _name, _got, _want)
 
+
+def test_30_wiring_end_to_end() -> None:
+    loop = _loop()
+    _iface, _cases = _interface()
     # --- 接线端到端：界面下拉的每一个选项都走一遍完整链路 ---
     #   实例配置 index -> _parse_threshold -> allows_fallback_row -> choose_challenge_row
     # 这组断言就是「放宽条件选不同内容时接线是否正确」的守卫。
@@ -321,6 +445,8 @@ def main():
         _fb = 20 if allows_fallback_row(0, _threshold, 0) else None
         assert choose_challenge_row(good_first, 20000, 26, _fb) == 1, _idx
 
+
+def test_31_buy_title_roi() -> None:
     # --- 购买次数对话框 ROI（次数用完后点挑战会直接弹它）---
     # 该框白字黑底、OCR 读不出，所以走模板匹配；ROI 必须框得住 336x52 的模板
     assert ROI_BUY_TITLE == [300, 240, 450, 90]
@@ -330,8 +456,31 @@ def main():
     assert BUY_TITLE_TEMPLATE == "arena_buy_title.png"
     assert 0.5 <= BUY_TITLE_THRESHOLD <= 1.0
 
-    print("ARENA_LOGIC_OK (31 tests)")
+
+def _own_tests() -> list[tuple[str, object]]:
+    """按名字排序收集本模块的 test_* 用例（顺序 = 原 main() 的断言顺序）。"""
+    namespace = globals()
+    names = sorted(
+        name
+        for name, value in namespace.items()
+        if (name == "test" or name.startswith("test_"))
+        and getattr(value, "__module__", None) == __name__
+        and callable(value)
+    )
+    return [(name, namespace[name]) for name in names]
+
+
+def main() -> int:
+    """直接运行本文件时的自检入口：保持 ARENA_LOGIC_OK (N tests) 的既有输出。"""
+    suite = unittest.TestSuite()
+    for name, function in _own_tests():
+        suite.addTest(unittest.FunctionTestCase(function, description=name))
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    if not result.wasSuccessful():
+        return 1
+    print("ARENA_LOGIC_OK (%d tests)" % result.testsRun)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

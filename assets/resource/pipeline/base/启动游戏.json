@@ -1,4 +1,40 @@
 {
+    "启动_官服登录闸": {
+        "recognition": "OCR",
+        "expected": [
+            "请输入手机号码",
+            "获取验证码"
+        ],
+        "roi": [380, 220, 520, 340],
+        "timeout": 3000,
+        "action": "Custom",
+        "custom_action": "task_fail",
+        "custom_action_param": {
+            "reason": "官服尚未登录：请在模拟器里手动完成一次官服登录（手机号 + 验证码），登录后保持登录态再重跑任务",
+            "cleanup_entry": "通用_回主界面并结束"
+        },
+        "next": [],
+        "on_error": [],
+        "next_doc": "2026-11-28 官服明确中止闸（登录页）：官服包（com.megagame.crosscore）无自动登录态，冷启动停在白色登录卡片（MEGA GAME logo / +86 手机号 / 请输入验证码+获取验证码 / 橙黄「进入游戏」），原《进入首页》180s 内无节点命中，只能等 pretask timeout 且日志只有 reco_timeout。实测 1280×720 帧 .tmp/channel-test/shot_85s.png（登记副本 tools/fixtures/official/shot_85s_login.png，sha256 ee8b59c5…）：本 ROI 命中「+86请输入手机号码」box(420,251,180,21) 与「获取验证码」box(758,336,94,24)，score 均 1.000；干净首页帧 tools/fixtures/mask/home_clean.png 同 ROI 0 条。命中即 task_fail（agent/my_action.py TaskFailAction）：先 run_task(通用_回主界面并结束) 收尾、再 return False 判任务失败。next/on_error 必须留空——任务返回值取 !error_handling，任何后继节点识别成功都会把 error_handling 清零，收尾成功反而判任务成功。timeout 3000 只为在 180s 预算内尽早中止，不做稳帧（稳帧会拖慢正常启动链）。"
+    },
+    "启动_官服下载闸": {
+        "recognition": "OCR",
+        "expected": [
+            "当前需要更新",
+            "游戏资源"
+        ],
+        "roi": [300, 620, 700, 80],
+        "timeout": 3000,
+        "action": "Custom",
+        "custom_action": "task_fail",
+        "custom_action_param": {
+            "reason": "官服首次启动需下载约 3GB 游戏资源：请先手动进入游戏让资源下载完成（或换已更新好的账号），再重跑任务",
+            "cleanup_entry": "通用_回主界面并结束"
+        },
+        "next": [],
+        "on_error": [],
+        "next_doc": "2026-11-28 官服明确中止闸（资源下载页）：黑底 + 中央橙色百分比 + 底部提示行「当前需要更新约2975.4MB的游戏资源，请尽量在wifi环境下下载」。实测帧 .tmp/official/03_47s.png（登记副本 tools/fixtures/official/03_47s_download.png，sha256 c6df6c84…）：ROI 高度 60 会切掉字形底部、只出「环境下下载」；改 80 后整行命中 box(358,664,564,20) score 0.998，故采用 [300,620,700,80]（比初拟 60 高 20px）。干净首页帧 tools/fixtures/mask/home_clean.png 在同 ROI 只出 基地/任务/编队/队员/构建/升，无关键词。命中即 task_fail 中止，next/on_error 留空的要求同上。"
+    },
     "启动_资源前": {
         "recognition": "DirectHit",
         "action": "Custom",
@@ -32,6 +68,8 @@
     "进入首页": {
         "timeout": 180000,
         "next": [
+            "启动_官服登录闸",
+            "启动_官服下载闸",
             "首页标志1",
             "首页标志2",
             "[JumpBack]通用-遮罩处理",
@@ -54,14 +92,14 @@
         "on_error": [
             "重连网络"
         ],
-        "next_doc": "3.3.1 实机验证链路：B服包名 + B服首次启动隐私协议/促销弹窗处理；节点名沿用上游"
+        "next_doc": "3.3.1 实机验证链路：B服包名 + B服首次启动隐私协议/促销弹窗处理；节点名沿用上游。2026-11-28 官服明确中止闸：next 最前两位改为《启动_官服登录闸》《启动_官服下载闸》（官服登录页 / 资源下载页在 180s 内无出口，改判明确失败并给出可读 reason），其余 18 条出口逐字保留、顺序不变"
     },
     "启动游戏": {
         "action": "StartApp",
         "package": "com.megagame.crosscore.bilibili",
         "post_delay": 5000,
         "max_hit": 5,
-        "next_doc": "2026-11-02 假成功整治：StartApp 无识别恒命中，应用始终起不来时会无限重启循环（进入首页 timeout 在链持续命中时不触发，实机 285s 复现证实）；max_hit=5 封顶，耗尽后扫描无命中 → 进入首页 timeout → 判失败。实机冷启动正常命中 ≤3 次"
+        "next_doc": "包名由资源包 overlay 决定（`resource/official/pipeline/startup.json` 官服 / `resource/bilibili/pipeline/startup.json` B服），本文件的 bilibili 只是 B服 兜底值。2026-11-02 假成功整治：StartApp 无识别恒命中，应用始终起不来时会无限重启循环（进入首页 timeout 在链持续命中时不触发，实机 285s 复现证实）；max_hit=5 封顶，耗尽后扫描无命中 → 进入首页 timeout → 判失败。实机冷启动正常命中 ≤3 次"
     },
     "启动角色界面": {
         "recognition": "TemplateMatch",

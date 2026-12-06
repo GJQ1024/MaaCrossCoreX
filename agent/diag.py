@@ -1,12 +1,18 @@
 """任务级诊断：让「卡在哪一步 / 判据读到什么 / 哪个条件不满足」只靠日志就能回答。
 
-三条通道，各管一层：
+四条通道，各管一层：
 - ``logs/task_steps.jsonl``：逐条结构化（stage / judge / fail）。log_archive 按任务
   时间窗把这一段收进 ``logs/task_runs/*.json``，不另起格式。
 - ``logs/agent-YYYYMMDD.log``：所有模块的 INFO 及以上。以前只有 arena_loop /
   chip_synth 挂了 handler，其余 40 多个模块的 INFO 全被丢弃（root 默认 WARNING）。
-- stderr：只放阶段级摘要，每条任务最多 ``_STAGE_BUDGET`` 行。壳会把 agent stderr
-  显示在面板上，逐帧读数不能走这里。
+- stderr：只放阶段级摘要，每条任务最多 ``_STAGE_BUDGET`` 行。逐帧读数不能走这里。
+- stdout：只有 ``notify()`` 用，是 agent 往壳面板送可见行的唯一出口。
+
+面板契约（2026-11-20 取证）：壳 ``MaaProcessor.CheckShouldLog`` 只认行首前缀
+``info:`` / ``warn:``|``warning:`` / ``err:``|``error:`` / ``trace:`` / ``debug:`` /
+``critical:`` / ``success:``（StartsWith，不匹配即返回 false）。本模块的 logging 格式器
+让每行以 ``[时间戳][LEVEL]`` 开头，所以 log 的 INFO 和 WARNING **都进不了面板**，只落
+文件日志；要在面板上看到一行，必须走 ``notify()``（行首前缀 + stdout）。
 
 用法：
     diag.stage("进入编队")            # 阶段开始，带一行面板摘要
@@ -95,6 +101,26 @@ def reset_stage_budget():
     """每个任务开始时由 log_archive 调用，保证面板摘要按任务计数。"""
     global _stage_left
     _stage_left = _STAGE_BUDGET
+
+
+_NOTIFY_PREFIX = {
+    "err": "err",
+    "error": "err",
+    "info": "info",
+    "warn": "warn",
+    "warning": "warn",
+}
+
+
+def notify(message, level="warn"):
+    """往壳面板推一行可见摘要（agent → 面板的唯一出口）。
+
+    面板契约：壳按行首前缀识别（``warn:`` / ``err:`` / ``info:`` …）且必须来自 stdout；
+    本模块的 logging 行以 ``[时间戳][LEVEL]`` 开头，匹配不上前缀，只会进文件日志。
+    因此这里直接 ``print``，不经过 logging。level 不认识时按 warn 处理。
+    """
+    prefix = _NOTIFY_PREFIX.get(str(level).strip().lower(), "warn")
+    print("%s: %s" % (prefix, message), flush=True)
 
 
 def _brief(value):

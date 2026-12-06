@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import sys
+import tempfile
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -80,10 +81,13 @@ def _real_and_emulator():
 
 
 def test_default_anchor_matches_binder_default():
-    with patch.dict(os.environ, {}, clear=True):
-        assert device_identity.target_android_id() == ""
-    with patch.dict(os.environ, {"MFA_TARGET_ANDROID_ID": TARGET}, clear=True):
-        assert device_identity.target_android_id() == TARGET
+    with tempfile.TemporaryDirectory() as temp_dir:
+        config_file = Path(temp_dir) / "missing-device-identity.json"
+        with patch.object(device_identity, "CONFIG_FILE", config_file):
+            with patch.dict(os.environ, {}, clear=True):
+                assert device_identity.target_android_id() == ""
+            with patch.dict(os.environ, {"MFA_TARGET_ANDROID_ID": TARGET}, clear=True):
+                assert device_identity.target_android_id() == TARGET
 
 
 def test_real_device_is_filtered_and_emulator_is_unique_hit():

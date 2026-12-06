@@ -21,8 +21,7 @@
     "arena_opponents": "导航到_竞技场对手页面",
     "daily_exploration_category": "导航到_每日探索分类页",
     "daily_resource": "导航到_资源采集",
-    "activity_selection": "导航到_活动探索选择页",
-    "weekly_selection": "导航到_周本选择页"
+    "activity_selection": "导航到_活动探索选择页"
   },
   "implicit_edges": [
     { "from": "*", "to": "main_ui", "action": "home", "condition": "global home template is visible" },
@@ -56,7 +55,7 @@
     "exploration_guide_daily": { "name": "勘探指南-勘探任务-每日任务", "pipeline_recognizer": "导航识别_勘探任务每日", "features": ["勘探任务", "每日任务"], "task_refs": ["勘探指南"], "sample_steps": [124] },
     "exploration_guide_weekly": { "name": "勘探指南-勘探任务-每周任务", "pipeline_recognizer": "导航识别_勘探任务每周", "features": ["勘探任务", "每周任务"], "task_refs": ["勘探指南"], "sample_steps": [125] },
     "exploration_guide_period": { "name": "勘探指南-勘探任务-本期任务", "pipeline_recognizer": "导航识别_勘探任务本期", "features": ["勘探任务", "本期任务"], "task_refs": ["勘探指南"], "sample_steps": [126] },
-    "sortie_hub": { "name": "出击-二级菜单", "pipeline_recognizer": "导航识别_出击二级菜单", "features": ["活动探索", "模拟军演", "每日探索", "主线剧情"], "task_refs": ["每日探索.json", "模拟军演.json", "周本.json", "创生微粒刷取"], "sample_steps": [130, 143, 187] },
+    "sortie_hub": { "name": "出击-二级菜单", "pipeline_recognizer": "导航识别_出击二级菜单", "features": ["活动探索", "模拟军演", "每日探索", "主线剧情"], "task_refs": ["每日探索.json", "模拟军演.json", "创生微粒刷取"], "sample_steps": [130, 143, 187] },
     "simulation_mirror": { "name": "模拟军演模式选择-镜像竞技", "pipeline_recognizer": "导航识别_镜像竞技模式选择", "features": ["模拟军演", "镜像竞技"], "task_refs": ["模拟军演.json"], "sample_steps": [132, 142] },
     "simulation_gladiator": { "name": "模拟军演模式选择-角斗场", "pipeline_recognizer": "导航识别_角斗场模式选择", "features": ["模拟军演", "角斗场"], "task_refs": [], "sample_steps": [138] },
     "simulation_maneuver": { "name": "模拟军演模式选择-军演竞技", "pipeline_recognizer": "导航识别_军演竞技模式选择", "features": ["模拟军演", "军演竞技"], "task_refs": [], "sample_steps": [140] },
@@ -71,8 +70,7 @@
     "daily_chip_stage": { "name": "每日探索-芯片嵌合-关卡选择", "pipeline_recognizer": "导航识别_芯片嵌合关卡", "features": ["鼓军嵌合", "光桦嵌合", "注刃嵌合", "链接嵌合", "层"], "task_refs": ["每日探索.json"], "sample_steps": [157, 158, 159, 165] },
     "daily_ascension": { "name": "每日探索-跃升行动", "pipeline_recognizer": "导航识别_跃升行动", "features": ["跃升行动", "自然跃升", "人造跃升", "生命跃升"], "task_refs": ["每日探索.json"], "sample_steps": [167] },
     "daily_ascension_stage": { "name": "每日探索-跃升行动-关卡选择", "pipeline_recognizer": "导航识别_跃升行动关卡", "features": ["自然跃升", "人造跃升", "生命跃升", "层"], "task_refs": ["每日探索.json"], "sample_steps": [168, 170, 171] },
-    "activity_selection": { "name": "活动探索选择页", "pipeline_recognizer": "导航识别_活动探索选择页", "features": ["活动探索", "碎星虚影", "永境战域", "异态侵蚀"], "task_refs": ["周本.json", "创生微粒刷取"], "sample_steps": [176, 182, 185] },
-    "weekly_selection": { "name": "周本选择页-碎星虚影", "pipeline_recognizer": "导航识别_周本选择页", "features": ["戈里刻虚影", "诺斯虚影", "尼克罗虚影"], "task_refs": ["周本.json"], "sample_steps": [177, 178] }
+    "activity_selection": { "name": "活动探索选择页", "pipeline_recognizer": "导航识别_活动探索选择页", "features": ["活动探索", "碎星虚影", "永境战域", "异态侵蚀"], "task_refs": ["创生微粒刷取"], "sample_steps": [176, 182, 185] }
   },
   "edges": [
     { "from": "main_ui", "to": "base_overview", "action": "tap", "target": [606, 620, 42, 42], "status": "observed" },
@@ -115,7 +113,6 @@
     { "from": "daily_exploration_category", "to": "daily_ascension", "action": "tap", "target": [224, 459, 250, 140], "status": "observed" },
     { "from": "daily_ascension", "to": "daily_ascension_stage", "action": "tap_selected_ascension_type", "status": "observed" },
     { "from": "sortie_hub", "to": "activity_selection", "action": "tap", "target": [548, 75, 188, 80], "status": "observed" },
-    { "from": "activity_selection", "to": "weekly_selection", "action": "tap", "target": [453, 430, 306, 120], "status": "observed" },
     { "from": "activity_selection", "to": "activity_selection", "action": "swipe_horizontal", "status": "observed", "note": "显示重塑试炼、深塔计划、历战试炼、末日战线、实战预演" }
   ]
 }

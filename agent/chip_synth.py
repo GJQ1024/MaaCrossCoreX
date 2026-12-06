@@ -16,11 +16,12 @@
   报告里用 cost_source="ocr"|"fallback" 标明成本来源。
 - 库存不足 3 张、货币不足、槽位点不动、列表扫完——一律干净收尾，不抛错。
 
-默认真跑：面板「执行模式」选「干跑」或设 LAA_CHIP_SYNTH_REAL=0 时，才停在「合成」按钮之前、不消耗材料与货币。
+正式版始终执行真实合成。
 """
 
 from __future__ import annotations
 
+import datetime
 import json
 import logging
 import os
@@ -54,8 +55,8 @@ from stop_guard import ActionStopped, ensure_running
 import diag
 
 log = logging.getLogger("laa.chip_synth")
-# 日志出口统一由 diag.setup() 配置：INFO 及以上进 logs/agent-*.log，
-# 面板只收 diag.stage 写的阶段摘要（每任务 ≤10 行）。
+# 日志出口统一由 diag.setup() 配置：INFO 及以上进 logs/agent-*.log；
+# 面板只认 diag.stage 的阶段摘要与 diag.notify 的行首前缀行。
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -67,8 +68,36 @@ SYNTH_SKILLS = SYNTH_MAIN_SKILLS + SUB_SKILLS
 TASK_NAME = "芯片合成"
 OPT_SKILLS = "芯片合成_主技能"
 OPT_THRESHOLD = "芯片合成_阈值"
+OPT_QUALITIES = "芯片合成_芯片品质"
 # 合成台只接受 R5 芯片：品质固定，不再从面板/环境变量读取。
 SYNTH_QUALITIES = ("R5",)
+# 跳过原因：写进 report.skip_reason 与面板 warn 行，要能分清「没勾」「勾了不支持」「配置读不到」。
+SKIP_NO_MAIN_SKILL = "no_main_skill"
+SKIP_SKILL_FILTERED = "skill_filtered"
+# 出口码（P-161）：任务判成功但这一轮没合成时，report / 日志 / 面板要能说出是哪一类。
+# 以前这些都只落在 entry.status 里，用户只看得到「任务成功」，看不出为什么一张没合。
+SKIP_STOCK_SHORT = "stock_short"                # 扫完 MAX_SCAN_ROWS 行后候选仍 < 3
+SKIP_SELECT_THREE_SHORT = "select_three_short"  # 候选够 3 张，但点击选中不足 3 张
+SKIP_INCOMPLETE = "incomplete"                  # unknown>0 或 scan_truncated，样本残缺
+SKIP_NO_CURRENCY = "no_currency"                # 顶栏货币 < 单次成本
+SKIP_CURRENCY_UNREADABLE = "currency_unreadable"  # 顶栏货币读不到，无法核对交易
+# 跳过码白名单（与 order_fetch.SKIP_CODES 同口径）：一个码对应一个确定的早退点。
+# 归档端只认这张表里的码，不在这里的码没有消费方，_skip_stage 直接 ValueError。
+SKIP_CODES = frozenset(
+    {
+        SKIP_NO_MAIN_SKILL,     # 面板没勾主技能
+        SKIP_SKILL_FILTERED,    # 勾了但都不在支持列表
+        "config_missing",       # 实例配置不存在
+        "config_unreadable",    # 实例配置读不了（OSError）
+        "config_bad_json",      # 实例配置不是合法 JSON
+        "no_task_item",         # 配置里没有「芯片合成」任务项
+        SKIP_STOCK_SHORT,       # 候选不足 3 张
+        SKIP_SELECT_THREE_SHORT,  # 选中不足 3 张
+        SKIP_INCOMPLETE,        # 明细未知/扫描被截断
+        SKIP_NO_CURRENCY,       # 货币不足
+        SKIP_CURRENCY_UNREADABLE,  # 货币读不到
+    }
+)
 
 # 1280x720 实测（详见 specs/chip-synthesis-20261110/测绘记录.md）
 SORT_LABEL_ROI = [190, 88, 260, 48]
@@ -93,7 +122,17 @@ GRID_ROI = [190, 170, 380, 360]  # 卡片栅格区，翻页到底判定只看这
 ICON_OFFSET = (-4, -5)
 
 DETAIL_TITLE_ROI = [550, 105, 200, 45]
-DETAIL_OCR_ROI = [455, 210, 380, 210]
+# 四行区要同时覆盖两种弹窗：栅格卡详情（行 cy≈212..410）与待选槽详情（整体低 28px，
+# 第 4 行 cy≈412）。ROI 高度按更低的那个取，具体按哪个窗口分组由 DETAIL_ROW_WINDOWS 决定。
+DETAIL_OCR_ROI = [455, 210, 380, 240]
+DETAIL_ROW_WINDOW = (212, 410)        # 栅格卡详情（默认窗口，关闭判定/_detail_visible 沿用）
+SLOT_DETAIL_ROW_WINDOW = (240, 438)   # 待选槽详情：P-186，整体比栅格弹窗低 28px
+DETAIL_ROW_WINDOWS = (DETAIL_ROW_WINDOW, SLOT_DETAIL_ROW_WINDOW)
+# 关闭判定用的窄标题带放宽到整块标题卡的右侧：打开时这里必有「R5xx 控制芯片」整行，
+# 关闭后该带一个字都没有（2026-11-24 两帧实测 0 命中）。
+DETAIL_TITLE_WIDE_ROI = [550, 105, 320, 45]
+# 真弹窗固定 4 行等级；关闭后四行区落到下方栅格上，OCR 常只吐 1 行碎片。
+DETAIL_MIN_ROWS = 2
 DETAIL_CLOSE = (200, 500)
 
 # 主技能行的等级数字只有 4-8 px 宽，稳定态 OCR 会把「1」整个丢掉（只回「等级。」），
@@ -112,7 +151,20 @@ MAIN_LEVEL_TEMPLATES = "chip_main_lv%d.png"
 COST_PER_SYNTH = 210
 CLEAR_TRIES = 2
 CLICK_TRIES = 2
-SCAN_SCOPE = "first_row_only"  # 每轮只读第一行前 3 格，不翻页
+# 扫描范围（P-161）：列表排序口径经用户 2026-11-24 更正为「先比主技能大小，再比四技能之和」，
+# 不是单纯四技能之和（[2,2,1,1] 和 6 排在 [1,3,3,3] 和 10 之前）。两者不可互换，所以低主技能+
+# 高副技能的卡可能落在第一行之后。按行扩展：第一行凑不满 3 张可合就继续看第二行，最多
+# MAX_SCAN_ROWS 行，一旦已选满 3 张立即停（不多读第 4 张详情）。不翻页，只读当前屏前两行。
+# 另：每投一张进材料槽，列表整体左移回填（用户 2026-11-24 指出，帧差实证见 .tmp）——扫描缓存的
+# 坐标在回填后指向别的卡，所以选卡一律「读哪一格就点哪一格」，不复用缓存坐标（见 _select_three）。
+MAX_SCAN_ROWS = 2
+SCAN_SCOPE = "rows_until_three"  # 逐行扩展，凑满 3 张即可停（report.scanned_scope）
+# P-161（用户 m09198「排序是可靠的，你只要按我说的做」）：只读第 3 张，不再逐张读详情。
+# 列表按「先比主技能、再比四技能之和」升序 ⇒ 第 3 张主技能最高；_verdict 档 1 只卡主技能，
+# 所以第 3 张通过就必然覆盖前两张（前两张主技能 ≤ 第 3 张，且档 1 不看副技能）。
+# 于是：长按第 3 张读一次 → 过阈值就连点头格三下（投一张列表左移回填，头格即下一张）。
+READ_SCOPE = "third_card_only"
+READ_THIRD_TEXT = "按排序推定（未读）"  # 未读过的第 1/2 张在报告里的标注，绝不编造等级
 SCROLL_BEGIN = (350, 470)
 SCROLL_END = (350, 226)
 SCROLL_DURATION = 900
@@ -244,12 +296,32 @@ def _match_main_level(image, templates=None):
 
 # ---------------------------------------------------------------- 配置读取
 
-def _task_item():
+def _config_snapshot():
+    """读实例配置，返回 (任务项, 状态, 配置路径)。
+
+    状态四态：ok / config_missing / config_unreadable / config_bad_json / no_task_item。
+    以前读不到配置和「没勾技能」都表现为空技能列表，跳过原因分不清（P-134）。
+    """
+    path = instance_config_path()
+    if not path.exists():
+        return None, "config_missing", path
     try:
-        data = json.loads(instance_config_path().read_text(encoding="utf-8-sig"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    return next((i for i in data.get("TaskItems", []) if i.get("name") == TASK_NAME), None)
+        raw = path.read_text(encoding="utf-8-sig")
+    except OSError:
+        return None, "config_unreadable", path
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return None, "config_bad_json", path
+    item = next((i for i in data.get("TaskItems", []) if i.get("name") == TASK_NAME), None)
+    if item is None:
+        return None, "no_task_item", path
+    return item, "ok", path
+
+
+def _task_item():
+    """保留旧符号：只要任务项，丢诊断信息。"""
+    return _config_snapshot()[0]
 
 
 def _walk_options(items):
@@ -261,15 +333,29 @@ def _walk_options(items):
 
 
 def _config_options():
-    """实例配置兜底：复选框存 selected_cases，输入框存 data。"""
-    item = _task_item()
-    found = {"skills": [], "threshold": None}
+    """实例配置兜底：复选框存 selected_cases，输入框存 data。
+
+    除 skills/threshold 外还带 config_state/config_path/skills_declared/qualities_declared，
+    供跳过原因区分「配置没读到」与「勾了但不受支持」（P-134）。
+    """
+    item, state, path = _config_snapshot()
+    found = {
+        "skills": [],
+        "threshold": None,
+        "config_state": state,
+        "config_path": str(path),
+        "skills_declared": [],
+        "qualities_declared": [],
+    }
     if item is None:
         return found
     for option in _walk_options(item.get("option")):
         name = option.get("name")
         if name == OPT_SKILLS:
             found["skills"] = [str(v) for v in (option.get("selected_cases") or [])]
+            found["skills_declared"] = list(found["skills"])
+        elif name == OPT_QUALITIES:
+            found["qualities_declared"] = [str(v) for v in (option.get("selected_cases") or [])]
         elif name == OPT_THRESHOLD:
             for value in (option.get("data") or {}).values():
                 if isinstance(value, str) and re.fullmatch(r"\d+/\d+/\d+/\d+", value.strip()):
@@ -324,33 +410,33 @@ def _env_list(name):
     return [part.strip() for part in re.split(r"[,，]", raw) if part.strip()]
 
 
-def _env_flag(name):
-    """未设置返回 None；设置即视为开关，只有 0/false/no/空 视为关。"""
-    raw = os.environ.get(name)
-    if raw is None:
-        return None
-    return raw.strip().lower() not in ("0", "false", "no", "")
-
-
 def _resolve_options(param):
     config = _config_options()
-    skills = [key[3:] for key, value in param.items() if key.startswith("ms_") and value]
+    panel_skills = [key[3:] for key, value in param.items() if key.startswith("ms_") and value]
+    skills = panel_skills or list(config.get("skills") or [])
+    skills_source = "param" if panel_skills else "config"
+    skills_declared = list(config.get("skills_declared") or [])
+    if not skills_declared:
+        # 旧测试/旧调用只给 skills，没有 skills_declared：按面板实际勾选回填，避免原因文案空转。
+        skills_declared = list(config.get("skills") or [])
     threshold = str(param.get("threshold") or "").strip()
-    if not skills:
-        skills = config["skills"]
+    threshold_source = "config"
     if not threshold:
-        threshold = config["threshold"] or ""
+        threshold = config.get("threshold") or ""
 
     env_skills = _env_list("LAA_CHIP_SYNTH_SKILLS")
     if env_skills:
         skills = env_skills
+        skills_source = "env"
     if os.environ.get("LAA_CHIP_SYNTH_THRESHOLD"):
         threshold = os.environ["LAA_CHIP_SYNTH_THRESHOLD"].strip()
+        threshold_source = "env"
 
     levels = _parse_threshold(threshold)
     if levels is None:
         threshold = _default_threshold()
         levels = _parse_threshold(threshold) or []
+        threshold_source = "interface_default"
         log.warning("阈值缺失或非法，回落到 interface.json 默认：%r", threshold)
 
     skills = [s for s in skills if s in SYNTH_MAIN_SKILLS]
@@ -359,7 +445,81 @@ def _resolve_options(param):
         "qualities": list(SYNTH_QUALITIES),
         "threshold": levels,
         "threshold_raw": "/".join(str(v) for v in levels) if levels else "",
+        "config_state": config.get("config_state") or "ok",
+        "config_path": str(config.get("config_path") or instance_config_path()),
+        "skills_declared": [str(v) for v in skills_declared],
+        "skills_source": skills_source,
+        "threshold_source": threshold_source,
+        "qualities_declared": [str(v) for v in (config.get("qualities_declared") or [])],
     }
+
+
+def _skip_reason(options):
+    """把跳过拆成可诊断的 (reason, detail)，不读实例配置字符串就能定位。"""
+    state = options.get("config_state") or "ok"
+    path = options.get("config_path") or ""
+    if state != "ok":
+        return state, "实例配置不可用：%s（%s）" % (path, state)
+    declared = [str(v) for v in (options.get("skills_declared") or [])]
+    if not declared:
+        return SKIP_NO_MAIN_SKILL, "面板「%s」未勾选任何技能（%s）" % (OPT_SKILLS, path)
+    return SKIP_SKILL_FILTERED, "勾选 %s 都不在支持列表 %s" % (
+        ",".join(declared), ",".join(SYNTH_MAIN_SKILLS))
+
+
+def _panel_quality_note(options):
+    """面板声明的品质与硬编码 R5 不一致时给一行提示，不许拿 R5 冒充用户的 R4。"""
+    declared = [str(v) for v in (options.get("qualities_declared") or [])]
+    if declared and declared != list(SYNTH_QUALITIES):
+        return "面板品质=%s，实际按 %s 执行" % (",".join(declared), ",".join(SYNTH_QUALITIES))
+    return ""
+
+
+def _declared_qualities_text(options):
+    """面板声明的品质原样回报；没声明就写「未声明」，不许拿 R5 冒充面板值。"""
+    declared = [str(v) for v in (options.get("qualities_declared") or [])]
+    if declared:
+        return ",".join(declared)
+    return "未声明"
+
+
+def _skip_stage(code, detail):
+    """P-147：跳过也是可观测事件 —— 补一条 result="skip" 的 stage 进 task_steps.jsonl。
+
+    码必须在 SKIP_CODES 白名单内（与 order_fetch.skip 同口径）：拼错的码没有消费方，
+    直接 ValueError 拦住，别让它静默进归档。
+    """
+    if code not in SKIP_CODES:
+        raise ValueError("未登记的跳过码 %r，必须在 SKIP_CODES 白名单内" % (code,))
+    diag.stage("芯片合成·SKIP_" + code, detail, result="skip")
+
+
+def _mark_exit(entry, code, detail, session=None):
+    """记一条出口（P-161）：report 里写明 exit_reason，面板/归档能看出为什么没合成。
+
+    只有「本技能一张没合成、且码在跳过白名单」才进 P-147 的 skipped 通道 —— 已经合过的
+    正常收尾（货币不足/合完一轮后凑不满）不算跳过，不许污染 skipped 视图。
+    """
+    if entry.get("exit_reason"):
+        return
+    entry["exit_reason"] = code
+    if entry.get("rounds"):
+        entry["skipped"] = False
+        return
+    if code in SKIP_CODES:
+        entry["skipped"] = True
+        _skip_stage(code, detail)
+    else:
+        entry["skipped"] = False
+
+
+def _exit_summary(runs):
+    """一任务一条聚合文案：形如「连击=stock_short（扫描 6 张/命中 2 张）」。"""
+    return "；".join(
+        "%s=%s（扫描 %s 张/命中 %s 张）" % (item.get("skill"), item.get("exit_reason"),
+                                        item.get("scanned", 0), item.get("eligible", 0))
+        for item in runs
+    )
 
 
 # ---------------------------------------------------------------- 会话对象
@@ -367,18 +527,16 @@ def _resolve_options(param):
 class _Synth:
     """一次运行的会话：证据目录、报告、缓存。"""
 
-    def __init__(self, options, dry_run):
+    def __init__(self, options):
         stamp = time.strftime("%Y%m%d_%H%M%S")
         self.dir = PROJECT_ROOT / "sandbox" / f"chip_synth_{stamp}"
         self.dir.mkdir(parents=True, exist_ok=True)
         self.step = 0
-        self.dry_run = dry_run
         self.options = options
         self.report = {
             "run_id": self.dir.name,
             "device_expected": "",
-            "mode": "DRY RUN" if dry_run else "REAL",
-            "dry_run": dry_run,
+            "mode": "REAL",
             "options": options,
             "skills": list(options.get("skills") or []),
             "qualities": list(options.get("qualities") or []),
@@ -478,6 +636,11 @@ def _detail_visible(context, image=None, trace=None):
     """详情弹窗是否已出现：判据是弹窗内容，不是固定等待。
 
     标题区认出「芯片」，或四行等级里任一行能解析出技能名/等级，即算打开。
+
+    ⚠️ 判据偏松：弹窗未开时下方栅格的花纹碎片「1」也能让它返回 True（P-189）。
+    生产路径已全部改用 _detail_open（正向证据）/ _detail_gone（关闭证据）；
+    本函数只留给 tools/capture_chip_*.py、tools/run_device_verify_chip161.py 等
+    取证脚本，新代码不要再用。
     trace 只用于取证：把本次判定实际读到的 OCR 整段写回该 dict，不影响返回值。
     """
     image = image if image is not None else _shot(context)
@@ -496,6 +659,62 @@ def _detail_visible(context, image=None, trace=None):
         if parse_detail_level_cluster([text for text, _ in group["items"]]) is not None:
             return True
     return False
+
+
+def _detail_gone(context):
+    """详情弹窗是否真的关了（只给关闭判定用，判据比 _detail_visible 更严）。
+
+    P-189（2026-11-24 实机）：关掉弹窗后四行区落到下方芯片栅格上，OCR 把卡片花纹
+    读成「1」，而 parse_detail_level_cluster("1") == 1 ⇒ 旧的 _detail_visible 在
+    弹窗已经关闭时仍返回 True ⇒ _close_detail 连点 3 次全判失败 ⇒ _probe_card 记
+    stuck、「详情弹窗关不掉，停止选卡」，整轮合成为 0 张。
+    所以关闭判定要求两条独立证据同时为「否」：
+      1. 宽标题带读不到任何文字（打开态必有整行标题）；
+      2. 四行区能解析出技能名/等级的成组行数 < 2（真弹窗固定 4 行，噪声通常仅 1 组）。
+    仍保持 fail-closed：只要有一条证据像弹窗，就当作没关，由调用方继续点/记失败。
+    """
+    image = _shot(context)
+    if [text for text, _ in _ocr(context, image, DETAIL_TITLE_WIDE_ROI)]:
+        return False
+    return _detail_row_count(_ocr(context, image, DETAIL_OCR_ROI)) < DETAIL_MIN_ROWS
+
+
+def _detail_row_count(row_items):
+    """四行区里能当作「弹窗行」的组数：含技能名或能解析出等级的成组行。"""
+    rows = 0
+    for group in _rows_from_items(row_items):
+        texts = [text for text, box in group["items"]]
+        if any(_skill_name(text) for text in texts):
+            rows += 1
+            continue
+        if parse_detail_level_cluster(texts) is not None:
+            rows += 1
+    return rows
+
+
+def _detail_open(context, image=None, trace=None):
+    """详情弹窗是否真的打开（正向证据判定，与 _detail_gone 同源，修 P-189 同类误判）。
+
+    P-189 只修了关闭判定；打开判定原来用的 _detail_visible 同样太松：它只要四行区
+    任一组能解析出数字就算「已打开」，而弹窗未开时下方芯片栅格的花纹碎片「1」就满足
+    这个条件（见 P-189 证据），于是「长按没打开」会被当成「已打开」，接着读一个不
+    存在的弹窗、或者把半渲染面板当完整面板读。
+    所以打开也要求正向证据，两条满足其一即可：
+      1. 宽标题带读到文字（打开态必有整行 R5xx 标题）；
+      2. 四行区能解析出技能名/等级的成组行数 >= DETAIL_MIN_ROWS（真弹窗固定 4 行）。
+    都不满足就返回 False，由调用方记 unknown（fail-closed），不猜。
+    trace 只用于取证：把本次判定实际读到的 OCR 写回该 dict，不影响返回值。
+    """
+    image = image if image is not None else _shot(context)
+    title_items = _ocr(context, image, DETAIL_TITLE_WIDE_ROI)
+    if trace is not None:
+        trace["title"] = _ocr_snapshot(title_items)
+    if title_items:
+        return True
+    row_items = _ocr(context, image, DETAIL_OCR_ROI)
+    if trace is not None:
+        trace["rows"] = _ocr_snapshot(row_items)
+    return _detail_row_count(row_items) >= DETAIL_MIN_ROWS
 
 
 def _open_detail(context, point, evidence=None):
@@ -518,11 +737,8 @@ def _open_detail(context, point, evidence=None):
             polls += 1
             image = _shot(context)
             trace = {} if evidence is not None else None
-            if _detail_visible(context, image, trace):
+            if _detail_open(context, image, trace):
                 if evidence is not None:
-                    # 标题命中时上面的判定不会读四行区，这里补一次只为取证
-                    if "rows" not in trace:
-                        trace["rows"] = _ocr_snapshot(_ocr(context, image, DETAIL_OCR_ROI))
                     evidence["open_image"] = image
                     evidence["open_ocr"] = trace
                     evidence["open_polls"] = polls
@@ -556,9 +772,10 @@ def _save_frame(session, image, name):
 
 
 def _close_detail(context):
+    """点空白关弹窗，每次都用 _detail_gone 复核（不能用 _detail_visible，见 P-189）。"""
     for _ in range(3):
         context.tasker.controller.post_click(*DETAIL_CLOSE).wait()
-        if not _detail_visible(context):
+        if _detail_gone(context):
             return True
     return False
 
@@ -588,11 +805,17 @@ def _skill_name(text):
     return hits[0] if len(hits) == 1 else None
 
 
-def _rows_from_items(items):
+def _rows_from_items(items, window=DETAIL_ROW_WINDOW):
+    """把 OCR 项按「同一行」聚成组，只保留 window 纵向带内的项。
+
+    窗口由调用方给：栅格卡详情用 DETAIL_ROW_WINDOW（默认，兼容既有调用），
+    待选槽详情用 SLOT_DETAIL_ROW_WINDOW（P-186：第 4 行 cy≈412，旧上界 410 会整行丢掉）。
+    """
+    lo, hi = window
     groups = []
     for text, box in items:
         cy = float(box[1]) + float(box[3]) / 2.0
-        if not (212 <= cy <= 410):
+        if not (lo <= cy <= hi):
             continue
         for group in groups:
             if abs(group["y"] - cy) <= 16:
@@ -644,6 +867,11 @@ def _threshold_from_detail(detail):
     return levels
 
 
+def _levels_of(detail):
+    """detail=None（本轮没读过详情）时不猜等级：返回 None，报告里据此标注「按排序推定」。"""
+    return _threshold_from_detail(detail) if detail else None
+
+
 def _verdict(detail, threshold):
     """两档判据（用户口径 A）：任一档命中即可合，其余保留。
 
@@ -679,13 +907,87 @@ def _detail_text(detail):
     return f"{detail['main_skill']['name']}{levels[0]} [{subs}]"
 
 
+# ------------------------------------------------------------ 筛选状态（P-196）
+
+FILTER_STATE_VERSION = 1
+FILTER_STATE_PREFIX = "chip_synth_filter_"
+
+
+def _filter_state_dir():
+    override = os.environ.get("CHIP_SYNTH_FILTER_DIR")
+    return Path(override) if override else PROJECT_ROOT / "config"
+
+
+def _filter_account():
+    try:
+        return instance_config_path().stem or "default"
+    except Exception:  # noqa: BLE001 — 账号名只用于分文件，读不到就落 default
+        return "default"
+
+
+def _filter_state_path(account=None):
+    name = account or _filter_account()
+    safe = re.sub(r"[^0-9A-Za-z_.-]+", "_", str(name).strip() or "default")
+    return _filter_state_dir() / (FILTER_STATE_PREFIX + safe + ".json")
+
+
+def load_filter_state(account=None):
+    """读「上次真正应用过的筛选」（主技能 + 品质）。读不到/损坏一律当作没有。"""
+    try:
+        raw = json.loads(_filter_state_path(account).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict) or raw.get("version") != FILTER_STATE_VERSION:
+        return {}
+    return raw
+
+
+def save_filter_state(skill, qualities, account=None):
+    """记下本次应用的筛选，供下次判断「要不要重开面板」。写盘失败只告警，不影响合成。"""
+    state = {
+        "version": FILTER_STATE_VERSION,
+        "skill": skill,
+        "qualities": sorted(qualities or []),
+        "account": account or _filter_account(),
+        "at": datetime.datetime.now().isoformat(timespec="seconds"),
+    }
+    path = _filter_state_path(account)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    except OSError as exc:
+        log.warning("[芯片合成] 筛选状态写盘失败：%s", exc)
+        return None
+    log.info("[芯片合成] 筛选状态已记录：技能=%s 品质=%s（%s）",
+             skill, "/".join(state["qualities"]), path)
+    return path
+
+
+def filter_state_matches(state, skill, qualities):
+    if not state or state.get("skill") != skill:
+        return False
+    return sorted(state.get("qualities") or []) == sorted(qualities or [])
+
+
+def _filter_active(context):
+    """筛选按钮写着「筛选中」才说明游戏里当前确实有筛选生效。只读不点。
+
+    截图/OCR 失败一律当作「没开筛选」→ 调用方会重设一次，宁可多筛一次也不误判复用。
+    """
+    try:
+        texts = [text for text, _ in _ocr(context, _shot(context), FILTER_ROI)]
+    except Exception:  # noqa: BLE001 — 读不到就按「不确定」处理
+        return False
+    return _pick(["筛选中"], texts)
+
+
 class ChipSynthAction(CustomAction):
     """operation = init | ensure_sort | run"""
 
     def run(self, context, argv) -> bool:
         param = _param(getattr(argv, "custom_action_param", ""))
         operation = str(param.get("operation") or "")
-        if not operation and ("dry_run" in param or any(k.startswith("ms_") for k in param)):
+        if not operation and any(k.startswith("ms_") for k in param):
             operation = "init"
         try:
             ensure_running(context)
@@ -716,21 +1018,8 @@ class ChipSynthAction(CustomAction):
 
     def _init(self, context, argv, param):
         options = _resolve_options(param)
-        # 真跑/干跑由面板选项「芯片合成_执行模式」决定，默认真跑；
-        # 环境变量 LAA_CHIP_SYNTH_REAL 只作调试覆盖（不经壳直接跑流水线时用）。
-        # 历史包袱：P-100 时壳会把 custom_action_param 整体覆盖，pipeline 的 dry_run 到不了
-        # agent，才临时改成「以环境变量为准」；现在壳侧是合并语义，绕路的理由已不存在。
-        env_real = _env_flag("LAA_CHIP_SYNTH_REAL")
-        if env_real is not None:
-            dry_run = not env_real
-            mode_source = "env:LAA_CHIP_SYNTH_REAL"
-        else:
-            dry_run = param.get("dry_run", False)
-            if isinstance(dry_run, str):
-                dry_run = dry_run.strip().lower() not in ("0", "false", "no", "")
-            dry_run = bool(dry_run)
-            mode_source = "panel:芯片合成_执行模式"
-        session = _Synth(options, dry_run)
+        # 正式版无执行模式开关；旧 pipeline 参数不参与执行决策。
+        session = _Synth(options)
         _SESSION["synth"] = session
         env_rounds = os.environ.get("LAA_CHIP_SYNTH_MAX_ROUNDS")
         max_rounds = env_rounds if env_rounds is not None else param.get("max_rounds")
@@ -739,11 +1028,9 @@ class ChipSynthAction(CustomAction):
         except (TypeError, ValueError):
             max_rounds = None
         session.max_rounds = max_rounds if (max_rounds and max_rounds > 0) else None
-        # 自检内容同时落到 report 顶层：壳日志只转发 WRN/ERR，agent 的 INFO 看不到，
-        # 截图失败中断时也要能从 report.json 看出这轮配的是什么。
-        session.report["mode"] = "DRY RUN" if session.dry_run else "REAL"
-        session.report["dry_run"] = session.dry_run
-        session.report["mode_source"] = mode_source
+        # 自检内容同时落到 report 顶层：壳按行首前缀过滤面板行，agent 的 INFO/WARNING
+        # 都只进文件日志，截图失败中断时也要能从 report.json 看出这轮配的是什么。
+        session.report["mode"] = "REAL"
         session.report["skills"] = list(options["skills"])
         session.report["qualities"] = list(options["qualities"])
         session.report["threshold"] = options["threshold_raw"]
@@ -751,20 +1038,53 @@ class ChipSynthAction(CustomAction):
         ready = bool(options["skills"])
         _SESSION["status"] = "ready" if ready else "skip"
         log.info(
-            "[芯片合成] 启动自检：模式=%s（来源 %s）dry_run=%s max_rounds=%s 阈值=%s 主技能=%s "
-            "品质=%s 环境变量(REAL=%r MAX_ROUNDS=%r) 证据=%s",
-            "DRY RUN" if session.dry_run else "REAL", mode_source, session.dry_run,
+            "[芯片合成] 启动自检：模式=REAL max_rounds=%s 阈值=%s 主技能=%s "
+            "品质=%s 环境变量(MAX_ROUNDS=%r) 证据=%s",
             session.max_rounds, options["threshold_raw"], options["skills"], options["qualities"],
-            os.environ.get("LAA_CHIP_SYNTH_REAL"), env_rounds, session.dir,
+            env_rounds, session.dir,
         )
+        # 自检结论无论 ready 与否都落盘：跳过时只写 status=skip 的话，事后分不清是
+        # 「没勾技能」「配置没读到」还是「勾的技能都不受支持」（P-134）。
         session.report["status"] = "ready" if ready else "skip"
-        session.flush()
-        diag.stage("芯片合成", "模式=%s（%s）主技能=%s 品质=%s 阈值=%s"
-                   % ("REAL" if not session.dry_run else "DRY RUN", mode_source,
-                      options["skills"], options["qualities"], options["threshold_raw"]))
+        session.report["config_state"] = options.get("config_state", "ok")
+        session.report["config_path"] = options.get("config_path", "")
+        session.report["skills_declared"] = list(options.get("skills_declared") or [])
+        session.report["skills_source"] = options.get("skills_source", "")
+        session.report["threshold_source"] = options.get("threshold_source", "")
+        session.report["qualities_declared"] = list(options.get("qualities_declared") or [])
+        skip_reason = skip_detail = ""
+        quality_note = _panel_quality_note(options)
         if not ready:
+            skip_reason, skip_detail = _skip_reason(options)
+            session.report["skip_reason"] = skip_reason
+            session.report["skip_detail"] = skip_detail
+            session.report.setdefault("notes", []).append(
+                "跳过（%s）：%s" % (skip_reason, skip_detail))
+        session.flush()
+        detail = ("模式=REAL 主技能=%s 品质=%s 阈值=%s"
+                  % (options["skills"], options["qualities"], options["threshold_raw"]))
+        if not ready:
+            detail += "｜跳过=%s：%s｜声明=%s" % (
+                skip_reason, skip_detail, _declared_qualities_text(options))
+        diag.stage("芯片合成", detail)
+        if not ready:
+            _skip_stage(skip_reason, skip_detail)
+            # 每任务只留一条聚合 WARNING + 一行 warn:（面板唯一可见出口），不按技能刷屏。
+            log.warning(
+                "[芯片合成] 跳过（%s）：%s；技能=%s（来源 %s）品质=%s（面板声明 %s）"
+                "阈值=%s（来源 %s）配置=%s%s",
+                skip_reason, skip_detail, options["skills"], options.get("skills_source", ""),
+                options["qualities"], session.report["qualities_declared"],
+                options["threshold_raw"], options.get("threshold_source", ""),
+                options.get("config_path", ""), ("；" + quality_note) if quality_note else "",
+            )
+            diag.notify("芯片合成 跳过（%s）：%s｜面板品质=%s → 实际 %s"
+                        % (skip_reason, skip_detail, _declared_qualities_text(options),
+                           ",".join(SYNTH_QUALITIES)))
             # 未勾选主技能：显式分流到跳过，不靠状态门识别失败 20s 超时再走父节点 on_error（P-097）
             context.override_next("芯片合成_初始化", ["芯片合成_跳过"])
+        elif quality_note:
+            log.warning("[芯片合成] %s", quality_note)
         return True
 
     # ------------------------------------------------------------ 排序
@@ -834,55 +1154,64 @@ class ChipSynthAction(CustomAction):
                 log.error("[芯片合成] 槽位清不空，停止后续主技能（防跨技能串料）")
                 diag.judge("材料槽可清空", "3 个槽都能点掉", "槽位清不空（%s）" % skill, ok=False)
                 return True
-        session.report["status"] = "dryrun_finished" if session.dry_run else "finished"
+        session.report["status"] = "finished"
+        runs = session.report["skill_runs"]
+        skip_runs = [item for item in runs if item.get("skipped")]
+        session.report["skipped"] = bool(skip_runs)
+        session.report["skip_reasons"] = [item.get("exit_reason") for item in skip_runs]
         session.flush()
         self._summary(session)
-        runs = session.report["skill_runs"]
-        if session.dry_run:
-            planned_rounds = sum(int(item.get("planned_rounds") or 0) for item in runs)
-            planned_chips = sum(int(item.get("planned_chips") or 0) for item in runs)
-            planned_currency = sum(int(item.get("planned_currency") or 0) for item in runs)
-            log.warning(
-                "[芯片合成] DRY RUN：本次未执行合成（计划 %d 轮 / %d 张 / %d 货币）；"
-                "队列判成功仅代表自检通过，不代表已合成",
-                planned_rounds, planned_chips, planned_currency,
-            )
-        elif not sum(int(item.get("consumed_chips") or 0) for item in runs):
-            log.warning("[芯片合成] 本次未执行合成（各主技能都没凑满 3 张可合芯片），"
-                        "判成功不等同于完成，详见上方各主技能的扫描行")
-        diag.done("芯片合成", "模式=%s 消耗芯片=%d 轮数=%d"
-                  % ("REAL" if not session.dry_run else "DRY RUN",
-                     sum(int(item.get("consumed_chips") or 0) for item in runs),
+        if not sum(int(item.get("consumed_chips") or 0) for item in runs):
+            detail = _exit_summary(skip_runs) or "各主技能都没凑满 3 张可合芯片"
+            log.warning("[芯片合成] 本次未执行合成（%s），判成功不等同于完成，"
+                        "详见上方各主技能的扫描行", detail)
+            diag.notify("芯片合成 未合成：%s" % detail, level="warn")
+        elif skip_runs:
+            level_detail = _exit_summary(skip_runs)
+            log.warning("[芯片合成] 任务判成功但部分主技能未合成：%s", level_detail)
+            diag.notify("芯片合成 部分未合成：%s" % level_detail, level="warn")
+        diag.done("芯片合成", "模式=REAL 消耗芯片=%d 轮数=%d"
+                  % (sum(int(item.get("consumed_chips") or 0) for item in runs),
                      sum(int(item.get("rounds") or 0) for item in runs)))
         return True
 
     def _process_skill(self, context, session, skill, entry):
         if not self._clear_slots(context, session):
             entry["status"] = "slot_stuck"
+            _mark_exit(entry, "slot_stuck", "%s 材料槽清不空" % skill, session)
             return False
         session.shot(context, f"clear_{skill}")
 
-        if not self._apply_filter(context, session, skill):
+        ok, reused = self._ensure_filter(context, session, skill, entry)
+        if not ok:
             entry["status"] = "filter_failed"
             entry["notes"].append("筛选失败")
+            _mark_exit(entry, "filter_failed", "%s 筛选失败，未进入扫描" % skill, session)
             return True
         session.shot(context, f"filtered_{skill}")
 
-        if self._list_empty(context):
+        if not reused and self._list_empty(context):
             log.info("[芯片合成] %s：当前筛选下无内容，跳过", skill)
             entry["status"] = "empty"
+            _mark_exit(entry, "empty", "%s 当前筛选下无内容" % skill, session)
             return True
 
-        candidates = self._scan(context, session, skill, entry)
+        candidates = self._scan_with_filter_guard(context, session, skill, entry, reused)
+        if candidates is None:
+            return True
+        if reused and not candidates and self._list_empty(context):
+            log.info("[芯片合成] %s：复核筛选后仍无内容，跳过", skill)
+            entry["status"] = "empty"
+            _mark_exit(entry, "empty", "%s 当前筛选下无内容" % skill, session)
+            return True
         entry["initial_cards"] = list(entry["cards"])
         entry["eligible"] = len(candidates)
         count_label = (f"至少 {len(candidates)} 张" if entry.get("scan_truncated")
                        else f"{len(candidates)} 张")
         entry["eligible_label"] = count_label  # 截断时只能算下限，报告里也照此标注
-        log.info("[芯片合成] %s：扫描 %d 张（unknown %d / eligible %d / 锁定跳过 %d / 截断 %s）",
-                 skill, entry.get("scanned", 0), entry.get("unknown", 0),
-                 len(candidates), entry.get("locked_skipped", 0),
-                 bool(entry.get("scan_truncated")))
+        log.info("[芯片合成] %s：可见 %d 张卡（只读第 3 张判定，unknown %d / 锁定跳过 %d）",
+                 skill, len(candidates), entry.get("unknown", 0),
+                 entry.get("locked_skipped", 0))
         if entry.get("unknown", 0) > 0:
             # 读不出明细的卡该不该合无从判断，样本残缺就不许推进
             entry["status"] = "incomplete"
@@ -892,6 +1221,9 @@ class ChipSynthAction(CustomAction):
             )
             log.warning("[芯片合成] %s：%d 张明细未知，判定不完整，停止本技能（不合成）",
                         skill, entry["unknown"])
+            _mark_exit(entry, SKIP_INCOMPLETE,
+                       "%s 明细未知 %d 张（详情打不开/读不出），未合成" % (skill, entry["unknown"]),
+                       session)
             return True
         if entry.get("scan_truncated"):
             # 列表没看完，命中数只是下限，不能据此决定合不合
@@ -899,6 +1231,7 @@ class ChipSynthAction(CustomAction):
             entry["stop_reason"] = "scan_truncated"
             entry["notes"].append("扫描到页数上限，库存未看全，判定不完整，本轮不推进合成")
             log.warning("[芯片合成] %s：扫描被截断（scan_truncated=true），不推进合成", skill)
+            _mark_exit(entry, SKIP_INCOMPLETE, "%s 扫描被截断，库存未看全，未合成" % skill, session)
             return True
         if len(candidates) < 3:
             entry["status"] = "stock_short"
@@ -913,24 +1246,14 @@ class ChipSynthAction(CustomAction):
             diag.judge("可合成库存", "eligible≥3", "eligible=%d（扫描 %d / unknown %d / 锁定 %d）"
                        % (len(candidates), entry.get("scanned", 0), entry.get("unknown", 0),
                           entry.get("locked_skipped", 0)), ok=False)
+            _mark_exit(entry, SKIP_STOCK_SHORT,
+                       "%s 扫 %d 行共 %d 张只有 %d 张可合（unknown %d / 锁定跳过 %d）"
+                       % (skill, entry.get("scanned_rows", 0), entry.get("scanned", 0),
+                          len(candidates), entry.get("unknown", 0),
+                          entry.get("locked_skipped", 0)), session)
             return True
 
-        planned_rounds = len(candidates) // 3
         max_rounds = getattr(session, "max_rounds", None)
-        if max_rounds:
-            planned_rounds = min(planned_rounds, max_rounds)
-        if session.dry_run:
-            picked = self._select_three(context, session, candidates, entry)
-            session.shot(context, f"dryrun_picked_{skill}")
-            entry["status"] = "dryrun_ready" if len(picked) == 3 else "dryrun_short"
-            entry["planned_rounds"] = planned_rounds
-            entry["planned_chips"] = planned_rounds * 3
-            entry["planned_currency"] = planned_rounds * COST_PER_SYNTH
-            entry["picked"] = [item["detail_text"] for item in picked]
-            log.info("[芯片合成] DRY RUN %s：选中 %d 张，预估 %d 轮 / %d 张 / %d 货币（每轮 %d）",
-                     skill, len(picked), planned_rounds, planned_rounds * 3,
-                     planned_rounds * COST_PER_SYNTH, COST_PER_SYNTH)
-            return True
 
         # 「合完继续合」：每轮重新扫第一行，凑满 3 张就再来一轮，直到凑不满或到 max_rounds
         round_limit = max_rounds if max_rounds else max(1, len(candidates) // 3)
@@ -942,6 +1265,8 @@ class ChipSynthAction(CustomAction):
                 entry["stop_reason"] = "currency_unreadable"
                 entry["notes"].append("读不到顶栏货币，无法核对交易，停止")
                 log.error("[芯片合成] 读不到顶栏货币，停止本轮")
+                _mark_exit(entry, SKIP_CURRENCY_UNREADABLE,
+                           "%s 读不到顶栏货币，无法核对交易，未合成" % skill, session)
                 break
             if session.report["currency_before"] is None:
                 session.report["currency_before"] = currency
@@ -950,19 +1275,28 @@ class ChipSynthAction(CustomAction):
                 entry["status"] = "no_currency"
                 entry["stop_reason"] = "no_currency"
                 log.warning("[芯片合成] 货币 %s < %d，正常收尾", currency, COST_PER_SYNTH)
+                _mark_exit(entry, SKIP_NO_CURRENCY,
+                           "%s 货币 %s < 单次成本 %d，正常收尾未合成"
+                           % (skill, currency, COST_PER_SYNTH), session)
                 break
-            picked = self._select_three(context, session, candidates, entry)
+            picked, candidates = self._select_three_checked(
+                context, session, skill, entry, candidates)
             if len(picked) < 3:
                 entry["status"] = "stock_short"
                 entry["stop_reason"] = "stock_short"
-                entry["select_reason"] = "select_three_short"
-                log.warning("[芯片合成] %s：本轮只选中 %d 张（候选 %d 张），未执行合成",
-                            skill, len(picked), len(candidates))
+                # 第 3 张不命中/读不出时保留具体原因（third_card_rejected 等），不一律改写成 short
+                entry.setdefault("select_reason", "select_three_short")
+                log.warning("[芯片合成] %s：本轮只选中 %d 张（可见 %d 张，原因 %s），未执行合成",
+                            skill, len(picked), len(candidates), entry.get("select_reason"))
+                _mark_exit(entry, SKIP_SELECT_THREE_SHORT,
+                           "%s 本轮只选中 %d 张（可见 %d 张，原因 %s），未合成"
+                           % (skill, len(picked), len(candidates), entry.get("select_reason")),
+                           session)
                 break
             entry.setdefault("picked", []).extend({
                 "row": item["row"] + 1,
                 "col": item["col"] + 1,
-                "levels": _threshold_from_detail(item["detail"]),
+                "levels": _levels_of(item["detail"]),
                 "detail": item["detail_text"],
             } for item in picked)
             session.shot(context, f"picked_{skill}_{round_index + 1}")
@@ -972,6 +1306,7 @@ class ChipSynthAction(CustomAction):
             if output is None:
                 entry["status"] = "synth_failed"
                 entry["stop_reason"] = "synth_failed"
+                _mark_exit(entry, "synth_failed", "%s 合成确认失败" % skill, session)
                 break
             entry.setdefault("states", []).append(output["state"])
             if output["state"] == "cost_unconfirmed":
@@ -987,6 +1322,7 @@ class ChipSynthAction(CustomAction):
                 )
                 log.error("[芯片合成] 成本未确认（回落常量 %d，实际 Δ%s）；停止，不继续循环",
                           output["cost"], output["delta"])
+                _mark_exit(entry, "cost_unconfirmed", "%s 成本未确认，停止循环" % skill, session)
                 break
             if output["state"] != "synth_committed":
                 # 货币没按「消耗道具」的数值递减，或材料槽没清空 → 这一轮没合成成功，停下报错。
@@ -1000,6 +1336,7 @@ class ChipSynthAction(CustomAction):
                 log.error("[芯片合成] 交易未确认：实际 Δ%s，期望 -%d，材料槽%s；停止，不继续循环",
                           output["delta"], output["cost"],
                           "空" if output["slots_empty"] else "未空")
+                _mark_exit(entry, "currency_mismatch", "%s 交易未确认，停止循环" % skill, session)
                 break
             entry["rounds"] += 1
             entry["consumed_chips"] += 3
@@ -1010,7 +1347,7 @@ class ChipSynthAction(CustomAction):
             # 币值已按消耗道具递减 → 本轮确实成交。合成后列表刷新、卡片位置上移，
             # 重新筛选扫描再选；产出不记属性、不做排除，仍按阈值判定。
             self._clear_slots(context, session)
-            self._apply_filter(context, session, skill)
+            # 筛选状态由游戏自己保存（用户 m09448）：合完只需重扫，不重开筛选面板
             candidates = self._scan(context, session, skill, entry)
             entry["remaining_cards"] = list(entry["cards"])
             if entry.get("unknown", 0) > 0 or entry.get("scan_truncated"):
@@ -1019,22 +1356,94 @@ class ChipSynthAction(CustomAction):
                 entry["notes"].append("重扫出现明细未知/截断，判定不完整，停止后续轮次")
                 log.warning("[芯片合成] 重扫明细未知 %d 张、截断 %s，停止后续轮次",
                             entry["unknown"], entry.get("scan_truncated"))
+                _mark_exit(entry, SKIP_INCOMPLETE,
+                           "%s 重扫出现明细未知 %d 张、截断 %s，停止后续轮次"
+                           % (skill, entry["unknown"], entry.get("scan_truncated")), session)
                 break
             entry["status"] = "done"
             if len(candidates) < 3:
                 entry["stop_reason"] = "stock_short"
-                log.info("[芯片合成] %s：合完一轮后第一行凑不满 3 张（%d 张），停止循环",
+                log.info("[芯片合成] %s：合完后两行内凑不满 3 张（%d 张），停止循环",
                          skill, len(candidates))
+                _mark_exit(entry, SKIP_STOCK_SHORT,
+                           "%s 合完 %d 轮后两行内凑不满 3 张（%d 张），正常收尾"
+                           % (skill, entry.get("rounds", 0), len(candidates)), session)
                 break
         else:
             entry["stop_reason"] = "max_rounds"
             entry["notes"].append(f"达到 max_rounds={round_limit}，停止循环")
             log.info("[芯片合成] %s：达到 max_rounds=%d，停止循环", skill, round_limit)
+            _mark_exit(entry, "max_rounds", "%s 达到 max_rounds=%d，停止循环"
+                       % (skill, round_limit), session)
         if entry["status"] == "pending":
             entry["status"] = "done"
         return True
 
     # ------------------------------------------------------------ 筛选
+
+    def _ensure_filter(self, context, session, skill, entry, force=False):
+        """只在「要换主技能或品质」时才重设筛选（用户 m09448：游戏会保存筛选状态）。
+
+        复用还要满足：筛选按钮上写着「筛选中」（游戏确实还开着筛选）。缺一条就重设一次。
+        返回 (设置/复用是否成功, 是否属于复用)。
+        """
+        wanted = list(session.options.get("qualities") or [])
+        state = load_filter_state()
+        if (not force and filter_state_matches(state, skill, wanted)
+                and _filter_active(context)):
+            entry["filter_reused"] = True
+            entry["filter_state"] = {"skill": skill, "qualities": sorted(wanted), "reused": True}
+            log.info("[芯片合成] %s：沿用游戏里保存的筛选（品质=%s，上次应用 %s），不重开面板",
+                     skill, "/".join(sorted(wanted)), state.get("at") or "未知")
+            return True, True
+        if force:
+            entry["filter_forced"] = True
+            log.info("[芯片合成] %s：重新设置筛选（%s）", skill,
+                     "读到的筛选与目标不符" if entry.get("select_reason") == "filter_mismatch"
+                     else "复核筛选状态")
+        if not self._apply_filter(context, session, skill):
+            return False, False
+        save_filter_state(skill, wanted)
+        entry["filter_applied"] = True
+        entry["filter_state"] = {"skill": skill, "qualities": sorted(wanted), "reused": False}
+        return True, False
+
+    def _scan_with_filter_guard(self, context, session, skill, entry, reused):
+        """复用的筛选下凑不满 3 张时先重设一次再数，避免筛选停在别的主技能上误报缺货。
+
+        返回候选卡列表；复核筛选失败返回 None（调用方直接收尾）。
+        """
+        candidates = self._scan(context, session, skill, entry)
+        if not reused or len(candidates) >= 3:
+            return candidates
+        log.info("[芯片合成] %s：沿用的筛选下只有 %d 张卡，先重设一次筛选确认",
+                 skill, len(candidates))
+        entry["filter_reverified"] = True
+        ok, _reused = self._ensure_filter(context, session, skill, entry, force=True)
+        if not ok:
+            entry["status"] = "filter_failed"
+            entry["notes"].append("复核筛选失败")
+            _mark_exit(entry, "filter_failed", "%s 复核筛选失败，未进入选卡" % skill, session)
+            return None
+        session.shot(context, f"filter_reverified_{skill}")
+        return self._scan(context, session, skill, entry)
+
+    def _select_three_checked(self, context, session, skill, entry, candidates):
+        """选卡；读到的主技能与目标不符时重设一次筛选再选（只重试一次，不循环）。"""
+        picked = self._select_three(context, session, candidates, entry)
+        if entry.get("select_reason") != "filter_mismatch":
+            return picked, candidates
+        ok, _reused = self._ensure_filter(context, session, skill, entry, force=True)
+        if not ok:
+            entry["notes"].append("筛选与目标主技能不符，重设失败，本轮不合成")
+            return [], candidates
+        candidates = self._scan(context, session, skill, entry)
+        entry["eligible"] = len(candidates)
+        entry["initial_cards"] = list(entry["cards"])
+        entry["filter_mismatch"]["retried"] = True
+        entry.pop("select_reason", None)
+        picked = self._select_three(context, session, candidates, entry)
+        return picked, candidates
 
     def _open_filter(self, context):
         for attempt in range(2):
@@ -1109,6 +1518,11 @@ class ChipSynthAction(CustomAction):
                 attempts.append(_ocr_snapshot(items))
                 level_scores.append(scores)
             detail = _detail_from_groups(_rows_from_items(items), main_level)
+            if detail is None:
+                # P-186：待选槽详情整体低 28px，第 4 行 cy≈412 落在默认窗口外；
+                # 栅格窗口读不齐时按槽位窗口再试一次，两次都读不齐才算 unknown。
+                detail = _detail_from_groups(
+                    _rows_from_items(items, SLOT_DETAIL_ROW_WINDOW), main_level)
             if detail is not None:
                 return detail
             time.sleep(0.3)
@@ -1118,101 +1532,60 @@ class ChipSynthAction(CustomAction):
             evidence["main_level_scores"] = level_scores
         return None
 
-    def _scan(self, context, session, skill, entry):
-        """只读第一行前 3 格：列表已按技能点数升序，垃圾排在最前，没必要全量翻页。
+    def _visible_cards(self, context):
+        """按行优先列出当前可见的卡（只判「格子上有没有卡」，不读详情）。"""
+        cards = []
+        for row_index in range(MAX_SCAN_ROWS):
+            image = _shot(context)
+            row_cards = [
+                {"point": (x, GRID_ROWS[row_index]), "row": row_index, "col": col}
+                for col, x in enumerate(GRID_COLS)
+                if _card_present(image, (x, GRID_ROWS[row_index]))
+            ]
+            if not row_cards:
+                break
+            cards.extend(row_cards)
+        return cards
 
-        已知边界（接受的取舍）：排序依据是四项等级总和，主技能 1 级但副技能很高的卡
-        总和偏大、会排在后面，只看前 3 张会漏掉它。
-        scan_truncated / unknown 两套机制保留（本实现不翻页，scan_truncated 基本不会触发）。
+    def _scan(self, context, session, skill, entry):
+        """只数可见卡，不读详情（P-161：详情只读第 3 张，交给 _select_three）。
+
+        旧实现逐张长按读详情凑满 3 张，一轮要长按十几次；用户口径（m09198）是「排序可靠，
+        只读第 3 张」。这里只按行确认哪些格子上有卡，返回的坐标仅用于报告与日志，
+        选卡时一律重新判格（回填机制见 _select_three）。
         """
         entry["cards"] = []
         entry["scanned_scope"] = SCAN_SCOPE
+        entry["read_scope"] = READ_SCOPE
         session.report["scanned_scope"] = SCAN_SCOPE
-        candidates = []
-        image = _shot(context)
-        log.info("[芯片合成] %s：本次只检查前 3 张（第一行）", skill)
-        cards = [
-            {"point": (x, GRID_ROWS[0]), "row": 0, "col": col}
-            for col, x in enumerate(GRID_COLS)
-            if _card_present(image, (x, GRID_ROWS[0]))
+        session.report["read_scope"] = READ_SCOPE
+        cards = []
+        scanned_rows = 0
+        for row_index in range(MAX_SCAN_ROWS):
+            image = _shot(context)
+            row_cards = [
+                {"point": (x, GRID_ROWS[row_index]), "row": row_index, "col": col}
+                for col, x in enumerate(GRID_COLS)
+                if _card_present(image, (x, GRID_ROWS[row_index]))
+            ]
+            if not row_cards:
+                entry.setdefault("notes", []).append(f"第 {row_index + 1} 行为空，停止扫描")
+                log.info("[芯片合成] %s：第 %d 行为空，不再往下看", skill, row_index + 1)
+                break
+            scanned_rows = row_index + 1
+            cards.extend(row_cards)
+            log.info("[芯片合成] %s：第 %d 行有 %d 张卡（只数卡，不读详情）",
+                     skill, row_index + 1, len(row_cards))
+        entry["scanned"] = len(cards)
+        entry["scanned_rows"] = scanned_rows
+        entry["cards"] = [
+            {"row": card["row"] + 1, "col": card["col"] + 1, "detail": ""}
+            for card in cards
         ]
-        filled_before = _filled_count(image)
-        for card in cards:
-            evidence = {}
-            opened = _open_detail(context, _icon_point(card), evidence)
-            if not opened and _detail_visible(context, _shot(context)):
-                # 判定窗口刚过才出弹窗：仍按已打开处理，不误记 unknown、不盲点关闭
-                log.warning("[芯片合成] 行%d列%d 判定窗口结束后详情才出现，按已打开继续",
-                            card["row"] + 1, card["col"] + 1)
-                opened = True
-            if not opened:
-                _close_detail(context)
-                row, col = card["row"] + 1, card["col"] + 1
-                entry["unknown"] = entry.get("unknown", 0) + 1
-                entry.setdefault("unknown_cards", []).append({
-                    "row": row,
-                    "col": col,
-                    "reason": "详情打不开（两次长按+轮询均未出现弹窗）",
-                    "fail_frame": _save_frame(
-                        session, evidence.get("fail_image"), f"unknown_open_r{row}c{col}.png"),
-                    "fail_ocr": evidence.get("fail_ocr"),
-                })
-                entry["notes"].append(f"明细未知 行{row}列{col}：详情打不开")
-                log.warning("[芯片合成] %s 行%d列%d 详情打不开，记 unknown", skill, row, col)
-                continue
-            detail = self._read_detail(context, evidence)
-            if not _close_detail(context):
-                log.warning("[芯片合成] 详情弹窗关不掉，停止扫描")
-                entry["notes"].append("详情弹窗关不掉")
-                return candidates
-            if _filled_count(_shot(context)) > filled_before:
-                log.warning("[芯片合成] 关详情时误选了一张，清槽复原")
-                self._clear_slots(context, session)
-            entry["scanned"] += 1
-            if detail is None:
-                row, col = card["row"] + 1, card["col"] + 1
-                entry["unknown"] = entry.get("unknown", 0) + 1
-                entry.setdefault("unknown_cards", []).append({
-                    "row": row,
-                    "col": col,
-                    "reason": "详情读不出（弹窗已开，四行解析失败）",
-                    "open_frame": _save_frame(
-                        session, evidence.get("open_image"), f"unknown_open_r{row}c{col}.png"),
-                    "detail_frame": _save_frame(
-                        session, evidence.get("read_image"), f"unknown_detail_r{row}c{col}.png"),
-                    "open_ocr": evidence.get("open_ocr"),
-                    "read_ocr": evidence.get("read_attempts"),
-                    "main_level_scores": evidence.get("main_level_scores"),
-                })
-                entry["notes"].append(f"明细未知 行{card['row'] + 1}列{card['col'] + 1}：详情读不出")
-                log.warning("[芯片合成] %s 行%d列%d 四行等级读不出，记 unknown", skill,
-                            card["row"] + 1, card["col"] + 1)
-                continue
-            levels = _threshold_from_detail(detail)
-            hit, tier, reason = _verdict(detail, session.options["threshold"])
-            log.info("[芯片合成] %s 行%d列%d %s 等级=%s 阈值=%s → %s", skill,
-                     card["row"] + 1, card["col"] + 1, _detail_text(detail),
-                     "/".join(str(v) for v in levels), session.options["threshold_raw"],
-                     f"命中({tier})" if hit else f"保留（{reason}）")
-            entry.setdefault("cards", []).append({
-                "row": card["row"] + 1,
-                "col": card["col"] + 1,
-                "main": detail["main_skill"]["name"],
-                "levels": levels,
-                "hit": hit,
-                "tier": tier,
-                "reason": reason,
-                "detail": _detail_text(detail),
-            })
-            if hit:
-                candidates.append({**card, "detail": detail, "detail_text": _detail_text(detail),
-                                   "tier": tier})
-        if len(cards) < len(GRID_COLS) or len(candidates) < len(cards):
-            # 第一行凑不满 3 张命中，说明前面已经不是垃圾了，本轮到此为止，不往下翻找
-            entry["notes"].append("前 3 张未全部命中，本轮结束（不往下翻找）")
-            log.info("[芯片合成] %s：前 3 张未全部命中（命中 %d 张），本轮结束，不往下翻",
-                     skill, len(candidates))
-        return candidates
+        if len(cards) < 3:
+            entry.setdefault("notes", []).append(f"可见只有 {len(cards)} 张卡（不足 3 张）")
+            log.info("[芯片合成] %s：可见 %d 张卡（不足 3 张），本轮结束", skill, len(cards))
+        return cards
 
     # ------------------------------------------------------------ 选卡
 
@@ -1228,30 +1601,181 @@ class ChipSynthAction(CustomAction):
                 return False
         return True
 
-    def _select_three(self, context, session, candidates, entry):
+    def _probe_card(self, context, session, point, row, col, entry):
+        """长按读一格卡的详情：返回 ("ok", detail) / ("unknown", None) / ("stuck", None)。
+
+        详情弹窗是覆盖层，读它不改变栅格顺序（不触发回填），所以「读完立刻点同一格」
+        拿到的一定是刚读到的那张卡。读不出记 unknown + 留帧（fail-closed），
+        弹窗关不掉返回 stuck，由调用方停止选卡、绝不盲点。
+        """
+        evidence = {}
+        opened = _open_detail(context, _icon_point({"point": point}), evidence)
+        if not opened and _detail_open(context, _shot(context)):
+            # 判定窗口刚过才出弹窗：仍按已打开处理，不误记 unknown、不盲点关闭
+            log.warning("[芯片合成] 行%d列%d 判定窗口结束后详情才出现，按已打开继续", row, col)
+            opened = True
+        if not opened:
+            _close_detail(context)
+            entry["unknown"] = int(entry.get("unknown") or 0) + 1
+            entry.setdefault("unknown_cards", []).append({
+                "row": row,
+                "col": col,
+                "reason": "详情打不开（两次长按+轮询均未出现弹窗）",
+                "fail_frame": _save_frame(
+                    session, evidence.get("fail_image"), f"unknown_open_r{row}c{col}.png"),
+                "fail_ocr": evidence.get("fail_ocr"),
+            })
+            entry.setdefault("notes", []).append(f"明细未知 行{row}列{col}：详情打不开")
+            log.warning("[芯片合成] 行%d列%d 详情打不开，记 unknown", row, col)
+            return "unknown", None
+        detail = self._read_detail(context, evidence)
+        if not _close_detail(context):
+            log.error("[芯片合成] 详情弹窗关不掉，停止选卡（不盲点）")
+            entry.setdefault("notes", []).append("详情弹窗关不掉")
+            return "stuck", None
+        if detail is None:
+            entry["unknown"] = int(entry.get("unknown") or 0) + 1
+            entry.setdefault("unknown_cards", []).append({
+                "row": row,
+                "col": col,
+                "reason": "详情读不出（弹窗已开，四行解析失败）",
+                "open_frame": _save_frame(
+                    session, evidence.get("open_image"), f"unknown_open_r{row}c{col}.png"),
+                "detail_frame": _save_frame(
+                    session, evidence.get("read_image"), f"unknown_detail_r{row}c{col}.png"),
+                "open_ocr": evidence.get("open_ocr"),
+                "read_ocr": evidence.get("read_attempts"),
+                "main_level_scores": evidence.get("main_level_scores"),
+            })
+            entry.setdefault("notes", []).append(f"明细未知 行{row}列{col}：详情读不出")
+            log.warning("[芯片合成] 行%d列%d 四行等级读不出，记 unknown", row, col)
+            return "unknown", None
+        return "ok", detail
+
+    def _click_card(self, context, session, point, row, col, entry, detail_text):
+        """点刚读过的那一格，并用材料槽数量增量确认真的投进去了。"""
+        for _ in range(CLICK_TRIES):
+            before = _filled_count(_shot(context))
+            context.tasker.controller.post_click(point[0], point[1]).wait()
+            time.sleep(0.45)
+            if _filled_count(_shot(context)) > before:
+                return True
+        entry["locked_skipped"] = int(entry.get("locked_skipped") or 0) + 1
+        entry.setdefault("notes", []).append(f"点不中 行{row}列{col} {detail_text}")
+        log.warning("[芯片合成] 点不中（锁定/不可用） 行%d列%d %s，跳过", row, col, detail_text)
+        session.shot(context, f"unselectable_{entry.get('skill', 'chip')}_{row}{col}")
+        return False
+
+    def _select_three(self, context, session, candidates=None, entry=None, wanted=3):
+        """只读第 3 张：过阈值就连点头格三下（P-161，用户 m09198）。
+
+        排序可信（用户 2026-11-24 更正口径：先比主技能、再比四技能之和），第 3 张主技能最高；
+        _verdict 档 1 只卡主技能，所以第 3 张命中 ⇒ 前两张必然命中，不必再读。
+        读不出（unknown/stuck）或第 3 张不命中都整轮不投料：不重读、不猜、不盲点。
+
+        回填（P-184）：每投一张列表整体左移，所以「前 3 张」= 连点头格 3 下；
+        每次点前重新判格、点后核 filled_count +1（_click_card），头格卡住就跳过该格再试。
+        """
+        if entry is None:
+            entry = {"unknown": 0, "locked_skipped": 0, "notes": []}
+        entry["read_scope"] = READ_SCOPE
         if _filled_count(_shot(context)) and not self._clear_slots(context, session):
             return []
+        visible = self._visible_cards(context)
+        if len(visible) < wanted:
+            entry.setdefault("notes", []).append(
+                f"可见卡只有 {len(visible)} 张，不够 {wanted} 张")
+            log.warning("[芯片合成] %s：可见卡只有 %d 张，不够投料", entry.get("skill", ""),
+                        len(visible))
+            return []
+        third = visible[wanted - 1]
+        status, detail = self._probe_card(
+            context, session, third["point"], third["row"] + 1, third["col"] + 1, entry)
+        if status != "ok":
+            # 第 3 张读不出就不推进：不多读别的卡，也不按排序猜
+            entry["select_reason"] = "third_card_unreadable"
+            log.warning("[芯片合成] 第 3 张（行%d列%d）读不出（%s），本轮不投料",
+                        third["row"] + 1, third["col"] + 1, status)
+            return []
+        main_name = (detail.get("main_skill") or {}).get("name")
+        expected = entry.get("skill")
+        if expected and main_name and main_name != expected:
+            # 游戏保存的筛选可能停在别的主技能上（用户 m09448）：本轮不投料，先重设筛选
+            entry["select_reason"] = "filter_mismatch"
+            entry["filter_mismatch"] = {
+                "expected": expected,
+                "seen": main_name,
+                "row": third["row"] + 1,
+                "col": third["col"] + 1,
+            }
+            log.warning("[芯片合成] 筛选里读到的主技能是「%s」，目标却是「%s」：筛选状态与目标不符，"
+                        "本轮不投料，先重设筛选", main_name, expected)
+            return []
+        levels = _threshold_from_detail(detail)
+        hit, tier, reason = _verdict(detail, session.options["threshold"])
+        entry["third_card"] = {
+            "row": third["row"] + 1,
+            "col": third["col"] + 1,
+            "detail": _detail_text(detail),
+            "levels": levels,
+            "hit": hit,
+            "tier": tier,
+            "reason": reason,
+        }
+        log.info("[芯片合成] 第 3 张 %s 等级=%s 阈值=%s → %s", _detail_text(detail),
+                 "/".join(str(v) for v in levels),
+                 session.options.get("threshold_raw", ""),
+                 f"命中({tier})" if hit else f"不命中（{reason}）")
+        if not hit:
+            entry["select_reason"] = "third_card_rejected"
+            entry.setdefault("notes", []).append(
+                f"第 3 张不满足阈值（{reason}），前两张按排序只会更差，本轮不合成")
+            log.warning("[芯片合成] 第 3 张不满足阈值（%s），本轮不投料", reason)
+            return []
         picked = []
-        for card in candidates:
-            if len(picked) == 3:
+        lock_skips = 0
+        attempts = len(GRID_COLS) * MAX_SCAN_ROWS * 2
+        while len(picked) < wanted and attempts > 0:
+            visible = self._visible_cards(context)
+            if not visible:
+                log.warning("[芯片合成] %s：可见栅格已空，本轮选到 %d/%d 张",
+                            entry.get("skill", ""), len(picked), wanted)
                 break
-            for attempt in range(CLICK_TRIES):
-                before = _filled_count(_shot(context))
-                context.tasker.controller.post_click(card["point"][0], card["point"][1]).wait()
-                time.sleep(0.45)
-                if _filled_count(_shot(context)) > before:
-                    picked.append(card)
-                    log.info("[芯片合成] 选中 行%d列%d %s（%d/3）", card["row"] + 1,
-                             card["col"] + 1, card["detail_text"], len(picked))
+            fed = False
+            for cell in visible:
+                attempts -= 1
+                if self._click_card(context, session, cell["point"], cell["row"] + 1,
+                                    cell["col"] + 1, entry, READ_THIRD_TEXT):
+                    picked.append({
+                        "point": cell["point"],
+                        "row": cell["row"],
+                        "col": cell["col"],
+                        "detail": None,
+                        "detail_text": READ_THIRD_TEXT,
+                        "levels": None,
+                        "tier": None,
+                    })
+                    # 第 3 份投进去的就是刚判定的那张（无跳锁时），日志要说清哪份是实测读出来的
+                    label = ("即已判定的第 3 张（明细回填）"
+                             if len(picked) == wanted and lock_skips == 0 else "按排序推定")
+                    log.info("[芯片合成] 选中 行%d列%d（第 %d/%d 张，%s）",
+                             cell["row"] + 1, cell["col"] + 1, len(picked), wanted, label)
+                    fed = True
                     break
-                if attempt + 1 >= CLICK_TRIES:
-                    entry["locked_skipped"] += 1
-                    entry["notes"].append(
-                        f"点不中 行{card['row'] + 1}列{card['col'] + 1} {card['detail_text']}"
-                    )
-                    log.warning("[芯片合成] 点不中（锁定/不可用） 行%d列%d %s，跳过",
-                                card["row"] + 1, card["col"] + 1, card["detail_text"])
-                    session.shot(context, f"unselectable_{entry['skill']}_{card['row']}{card['col']}")
+                lock_skips += 1
+            if not fed:
+                log.warning("[芯片合成] %s：可见栅格里没有能点的卡，本轮选到 %d/%d 张",
+                            entry.get("skill", ""), len(picked), wanted)
+                break
+        if len(picked) == wanted and lock_skips == 0:
+            # 没有跳过锁卡时，第三份投进去的就是刚读过的那张：把实测明细补回报告
+            picked[-1]["detail"] = detail
+            picked[-1]["detail_text"] = _detail_text(detail)
+            picked[-1]["levels"] = levels
+            picked[-1]["tier"] = tier
+        elif lock_skips:
+            entry.setdefault("notes", []).append(
+                f"投料时跳过 {lock_skips} 次卡住的格子，第 3 张实测明细不与第三份严格对齐")
         return picked
 
     # ------------------------------------------------------------ 合成
@@ -1289,7 +1813,7 @@ class ChipSynthAction(CustomAction):
         materials = [{
             "row": item["row"] + 1,
             "col": item["col"] + 1,
-            "levels": _threshold_from_detail(item["detail"]),
+            "levels": _levels_of(item["detail"]),
             "detail": item["detail_text"],
         } for item in picked]
         cost, cost_source = self._read_cost(context)
@@ -1338,7 +1862,6 @@ class ChipSynthAction(CustomAction):
 
     def _summary(self, session):
         total_chips = sum(item.get("consumed_chips", 0) for item in session.report["skill_runs"])
-        planned = sum(item.get("planned_currency", 0) for item in session.report["skill_runs"])
         unknown = sum(item.get("unknown", 0) for item in session.report["skill_runs"])
         session.report["unknown_total"] = unknown
         # 总消耗的唯一口径：初始币值 − 当前币值（货币只减不增，累计差值就是实际消耗）
@@ -1349,18 +1872,21 @@ class ChipSynthAction(CustomAction):
         log.info("[芯片合成] 累计消耗（唯一口径）= 初始 %s − 当前 %s = %s", before, after, total_currency)
         log.info("[芯片合成] 汇总（%s）：%s", session.report["mode"], json.dumps({
             "skills": [
-                {**{k: item.get(k) for k in ("skill", "scanned", "eligible", "eligible_label",
-                                             "locked_skipped", "rounds", "status", "stop_reason",
-                                             "scan_truncated", "scanned_scope")},
+                {**{k: item.get(k) for k in ("skill", "scanned", "scanned_rows", "eligible",
+                                             "eligible_label", "locked_skipped", "rounds",
+                                             "status", "stop_reason", "select_reason",
+                                             "exit_reason", "skipped", "scan_truncated",
+                                             "scanned_scope")},
                  "unknown": item.get("unknown", 0)}
                 for item in session.report["skill_runs"]
             ],
             "consumed_chips": total_chips,
             "consumed_currency": total_currency,
-            "planned_currency": planned,
             "scanned_scope": session.report.get("scanned_scope", SCAN_SCOPE),
             "scan_truncated": session.report.get("scan_truncated", False),
             "unknown_total": unknown,
+            "skipped": session.report.get("skipped", False),
+            "skip_reasons": session.report.get("skip_reasons", []),
         }, ensure_ascii=False))
         if unknown:
             log.warning("[芯片合成] 本轮共 %d 张明细未知，判定不完整", unknown)

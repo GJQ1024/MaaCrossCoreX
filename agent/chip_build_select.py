@@ -61,6 +61,23 @@ TYPE_POINTS = {
     "输入芯片": (977, 389),
 }
 
+# 获取途径分区的固定坐标（1280x720，首屏无需滚动；实测帧
+# E:/MAA-screenshots/2026-11-24/芯片筛选-获取途径/chip-filter-scope-161702.png，
+# 分区标题 y≈443，芯片嵌合 (430,493,78,28)、其他途径 (600,495,80,26) 取中心）。
+# 「全部」在每个分区各有一个，按文字查找会命中第一个分区（可能是品质区），
+# 因此「全部」一律不点：重置后的默认选中态就是全部。
+PATH_POINTS = {
+    "芯片嵌合": (469, 507),
+    "其他途径": (640, 508),
+}
+
+# 仓库页顶栏「筛选」入口的识别 ROI（1280x720 实帧：
+# .tmp/p178-frames/MuMu-20261124-173309-058.png，按钮框 (533,35,48,25) 读到「筛选」）。
+# 入口不是固定盲点：必须在 ROI 内 OCR 认到「筛选」（含「筛选中」）才点它中心。
+# 合成页的「筛选」入口在别处（chip_synth.FILTER_ROI），两者坐标不通用；
+# 面板内的分区坐标同构，所以只新增入口、复用 _reset_panel/_apply_filters/_confirm_panel。
+WAREHOUSE_FILTER_ROI = [490, 20, 140, 50]
+
 
 def _param(argv) -> dict:
     raw = getattr(argv, "custom_action_param", None) or "{}"
@@ -175,7 +192,7 @@ def _selected_at(context: Context, point, w: int = 70, h: int = 26):
 
 
 def _click_point(context: Context, point, label: str, attempts: int = 3) -> bool:
-    """坐标点击并等白闪消退后回读选中态；只有稳定为未选中才重点。"""
+    """坐标点击并等白闪消退后回读选中态；只有稳定为已选中才放行，读不到不放行。"""
     box = [int(point[0]) - 35, int(point[1]) - 13, 70, 26]
     for index in range(attempts):
         context.tasker.controller.post_click(int(point[0]), int(point[1])).wait()
@@ -184,8 +201,10 @@ def _click_point(context: Context, point, label: str, attempts: int = 3) -> bool
             log.info("点击筛选面板「%s」@(%d,%d) 已选中", label, int(point[0]), int(point[1]))
             return True
         if state is None:
-            log.warning("「%s」选中态读不到，按已点击继续", label)
-            return True
+            log.error("筛选面板「%s」选中态读不到（截图颜色异常），不放行 @(%d,%d)",
+                      label, int(point[0]), int(point[1]))
+            _dump_frame(_shot(context), "chip_filter_state_unreadable.png")
+            return False
         log.warning("「%s」第 %d 次点击未生效，重试", label, index + 1)
     log.error("筛选面板「%s」点击 %d 次仍未选中", label, attempts)
     return False
@@ -428,6 +447,7 @@ class ChipFilterSelectAction(CustomAction):
         levels = collect_levels(param) or ["全部"]
         chip_type = str(param.get("chip_type") or "全部")
         wear = str(param.get("wear") or "全部")
+        path = collect_path(param)
         try:
             cursor = max(0, int(param.get("cursor") or 0))
         except (TypeError, ValueError):
@@ -454,8 +474,8 @@ class ChipFilterSelectAction(CustomAction):
             return True
 
         log.info(
-            "目标芯片=%s 品质=%s 类型=%s 佩戴=%s，共 %d 组（品质外层 × 主技能内层），本轮从第 %d 组开始",
-            targets, levels, chip_type, wear, len(pairs), cursor + 1,
+            "目标芯片=%s 品质=%s 类型=%s 佩戴=%s 获取途径=%s，共 %d 组（品质外层 × 主技能内层），本轮从第 %d 组开始",
+            targets, levels, chip_type, wear, path, len(pairs), cursor + 1,
         )
 
         skipped = []
@@ -465,7 +485,7 @@ class ChipFilterSelectAction(CustomAction):
                 return False
             if not _reset_panel(context):
                 return False
-            if not _apply_filters(context, level, chip_type, wear):
+            if not _apply_filters(context, level, chip_type, wear, path):
                 return False
             if not _find_and_click_panel_text(context, name):
                 log.error(
@@ -546,40 +566,48 @@ def _dump_frame(image, name: str):
         return None
 
 
-def _ensure_panel(context: Context) -> bool:
-    """确保筛选面板已打开；「筛选」按钮偶发首次点击不落地，逐次重点并复核。
+def _open_panel(context: Context, attempts: int = 4) -> bool:
+    """仓库页顶栏点「筛选」：先在 ROI 内 OCR 认到「筛选」才点它中心，点了还要认标题。
 
-    2026-11-11 实机：候选列表还没加载完就去 OCR「筛选」，一次没命中就直接失败，
-    后续整段筛选/建造全断。现在每次重试前先确认列表 ROI 已有文字（加载完成），
-    未加载则等下一轮；列表已加载仍找不到入口才记 error 并留帧（fail-closed）。
+    认不到就一次都不点（§23 不许盲点，入口自足）；点了也不是成功——
+    必须 _panel_open 认出「筛选范围」（或底部「重置」+「确定」）才返回 True。
+    全部尝试失败则留取证帧 + log.error + 返回 False（fail-closed）。
     """
     if _panel_open(context):
         return True
     last_image = None
-    for attempt in range(4):
-        image = _shot(context)
-        last_image = image
-        list_text = " ".join(text for text, _ in _ocr(context, image, LIST_ROI)).strip()
-        if not list_text:
-            log.info("候选列表尚未加载，等待后再找「筛选」入口（第 %d 次）", attempt + 1)
-            time.sleep(0.8)
-            continue
-        if not _click_text(context, image, HEADER_ROI, ["筛选"]):
-            log.warning("候选列表页未找到「筛选」入口（第 %d 次，列表已加载）", attempt + 1)
-            time.sleep(0.6)
+    for attempt in range(attempts):
+        last_image = _shot(context)
+        if not _click_text(context, last_image, WAREHOUSE_FILTER_ROI, ["筛选"]):
+            log.warning("仓库页顶栏未认到「筛选」入口（第 %d/%d 次），不点击", attempt + 1, attempts)
             continue
         time.sleep(1.2)
         if _panel_open(context):
-            log.info("筛选面板已打开（第 %d 次点击后）", attempt + 1)
+            log.info("筛选面板已打开（仓库页顶栏「筛选」，第 %d 次点击后）", attempt + 1)
             return True
-        log.info("等待筛选面板打开（第 %d 次点击后）", attempt + 1)
+        log.warning("点击「筛选」后未认到「筛选范围」（第 %d 次）", attempt + 1)
     _dump_frame(last_image, "chip_filter_entry_not_found.png")
-    log.error("筛选面板未打开（OCR 未见「筛选范围」/重置+确定）")
+    log.error("筛选面板未打开：顶栏 ROI %s 未认到「筛选」，或点击后未见「筛选范围」", WAREHOUSE_FILTER_ROI)
     return False
 
 
-def _apply_filters(context: Context, level: str, chip_type: str, wear: str) -> bool:
-    """品质/类型用固定坐标，佩戴类型走 OCR 查找面板文字。"""
+def _ensure_panel(context: Context) -> bool:
+    """确保筛选面板已打开：入口为仓库页顶栏「筛选」（先认字再点），点完必须认到标题。"""
+    if _panel_open(context):
+        return True
+    return _open_panel(context)
+
+
+def collect_path(param: dict) -> str:
+    """读取「获取途径」：缺省 / 空串按「全部」，其余原样返回。"""
+    raw = param.get("path")
+    if raw is None:
+        return "全部"
+    return str(raw).strip() or "全部"
+
+
+def _apply_filters(context: Context, level: str, chip_type: str, wear: str, path: str = "全部") -> bool:
+    """品质/类型/获取途径用固定坐标，佩戴类型走 OCR 查找面板文字。"""
     if level and level != "全部":
         point = QUALITY_POINTS.get(level)
         if not point:
@@ -597,6 +625,13 @@ def _apply_filters(context: Context, level: str, chip_type: str, wear: str) -> b
     if wear and wear != "全部":
         if not _find_and_click_panel_text(context, wear):
             log.error("筛选面板未找到佩戴类型 %s", wear)
+            return False
+    if path and path != "全部":
+        point = PATH_POINTS.get(path)
+        if not point:
+            log.error("未知的获取途径 %s（界面仅 芯片嵌合 / 其他途径；不猜坐标）", path)
+            return False
+        if not _click_point(context, point, f"获取途径 {path}"):
             return False
     return True
 

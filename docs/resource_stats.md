@@ -37,9 +37,11 @@
 
 | key | label | template | ocr_offset (dx, dy, w, h) | parser |
 | --- | --- | --- | --- | --- |
-| `ap` | 体力 | `HomeResourceAp.png` | (35, -4, 120, 33) | `parse_ap` |
-| `coin` | 金币 | `HomeResourceCoin.png` | (37, -4, 133, 33) | `parse_int` |
-| `gem` | 粲晶 | `HomeResourceGem.png` | (35, -4, 107, 33) | `parse_int` |
+| `ap` | 体力 | `HomeResourceAp.png` | (58, -6, 120, 40) | `parse_ap` |
+| `coin` | 金币 | `HomeResourceCoin.png` | (67, 2, 140, 28) | `parse_int` |
+| `gem` | 粲晶 | `HomeResourceGem.png` | (35, -6, 120, 40) | `parse_int` |
+
+（2026-11-26 校对：本表此前有漂移，`ap`/`gem` 两行停留在旧值；现已与 `agent/resource_stats.py` 的 `RESOURCES` 对齐，`coin` 行含 P-213 加宽。）
 
 - `ocr_offset` 是相对于图标左上角的 OCR 区域偏移（1280×720 画布）。
 - `parse_ap` 解析 `current/max`（兼容全角斜杠 `／`），`parse_int` 解析纯数字（去逗号/空格）。
@@ -57,7 +59,7 @@ custom_action_param：
 {"task": "DailyRewards", "phase": "before"}
 ```
 
-- `account` 可显式传入；缺省取 `MAA_INSTANCE_CONFIG` 文件名或 `MFA_INSTANCE_ID`，再缺省 `default`。
+- `account` 可显式传入；缺省优先取 `config/account_current.json` 中的 `uid`（支持 `ACCOUNT_CURRENT_PATH` 覆盖，且 `instance` 为空或匹配当前实例），再回退 `MAA_INSTANCE_CONFIG` 文件名或 `MFA_INSTANCE_ID`，最终缺省 `default`；写入记录的 `record["account"]` 与 `.jsonl` 文件名 stem 严格一致。
 - after 若找不到可配对的 before，返回 False，不写假记录。
 
 ## 数据存储
@@ -220,7 +222,7 @@ param 字段说明：
 
 | 任务键 | 文件 | entry | 新增节点 |
 | --- | --- | --- | --- |
-| `MailAttachments` | `邮件附件领取.json` | `邮件附件领取` | `邮件_资源前` / `邮件_回主界面` / `邮件_确认主界面读资源` / `邮件_资源后` |
+| `MailAttachments` | `邮件附件领取.json` | 无独立任务（2026-11-24 起并入「领取奖励」，由 `领奖_锚点检查` → `邮件领取_门禁` 进入） | `邮件_资源前` / `邮件_回主界面` / `邮件_确认主界面读资源` / `邮件_资源后` |
 | `InfraShift` | `基建.json` | `基建_换班入口` | `基建_资源前` / `基建_回主界面` / `基建_确认主界面读资源` / `基建_资源后`（after 挂《基建_退出》后） |
 | `ChipCraft` | `芯片制造.json` | `芯片制作任务开始` | `芯片_资源前` / `芯片_回主界面` / `芯片_确认主界面读资源` / `芯片_资源后`（after 挂《任务结束》后） |
 | `ShopPurchase` | `罕见星尘购买.json` | `罕见星尘购买` | `罕见星尘_资源前` / `罕见星尘_回主界面` / `罕见星尘_确认主界面读资源` / `罕见星尘_资源后` |
@@ -242,3 +244,122 @@ param 字段说明：
 - 时间范围：今天 / 近 7 天（默认）/ 全部。
 - 导出 CSV：`<dist>/config/resource_stats/<account>_<范围>.csv`，列与 `tools/export_resource_csv.py` 完全一致，UTF-8 BOM。
 - 数据为空时页面显示「暂无数据：所选范围内没有任务记录（统计只在任务前后打点，没有任务就没有数据）」。
+
+
+## 商店页货币与刷新倒计时（P-174 / P-175，2026-11-24）
+
+> 与上面的「任务前后三项资源」是两条独立数据链：这里不对比 before/after，只记录每次进店时本页能读到的货币与刷新倒计时。
+
+### 手动入口（P-175：只做手动，不做周期）
+
+商店系五个任务本身就是「点一次 = 立即购买一轮」，没有定时器、没有后台常驻：
+
+| 任务（interface） | pipeline 入口 | 统计页名（key） |
+|---|---|---|
+| 商店购买_限时贸易所购买 | 限时贸易.json | 限时贸易所 |
+| 商店购买_异星灰域购买 | 异星灰域购买.json | 异星灰域 |
+| 商店购买_罕见星尘区 | 罕见星尘购买.json | 罕见星尘区 |
+| 商店购买_镜像竞技兑换 | 镜像竞技商店购买.json | 镜像竞技 |
+| 商店购买_角斗场兑换 | 角斗场商店购买.json | 角斗场 |
+
+- 接线：各 pipeline 的「就绪」节点（`LimitedStoreReady` / `异星灰域_页面就绪` / `罕见星尘_就绪` / `镜像_就绪` / `角斗场商店_就绪`）的 `next` 先指向新增的 `*_商店统计` 节点，该节点保留原 `next` 列表，所以购买链路不变。
+- `*_商店统计` 的识别沿用就绪节点的页面锚点（OCR 页签名），不新增 `DirectHit + next` 盲分流（§23 硬规则 1 / check_antipatterns 规则 B）。
+
+### 记录文件
+
+- 路径：`config/resource_stats/shop_pages-<account>.jsonl`（`RESOURCE_STATS_DIR` 可覆盖目录，测试用）。
+- 每进店一次写一行，字段：
+  - `schema` / `ts` / `account` / `task` / `page`
+  - `currencies`: `[{index, value, raw, confidence, box}]`，按 OCR 框中心 x 排序，`index` 从 0 起
+  - `currency_missing`: 读不到时为 `no_currency_text`，否则 `null`
+  - `refresh`: `{raw, seconds, next_at, source, box}`
+  - `stats_missing`: 缺失项列表（`no_currency_text` / `refresh_unreadable`），全读到则不写
+  - `frame`: 有缺失时留帧的绝对路径（`logs/mask_fail/`）
+- 货币 key 就是页面名，不按货币中文名硬编码；一页多个读数（如芯片合成页 27 + 7079）都记，靠 `index` 区分。
+
+### 刷新时间口径（P-175）
+
+- 优先读游戏内文本：`刷新剩余时间: 01:56:20` 或 `刷新剩余时间: 5天 10:53:09`，ROI `[140,630,780,90]`，兼容全角冒号与空格。
+- 读到 → `source=game`，`next_at = 当前时刻 + 剩余秒数`（绝对时刻，写日志/面板）。
+- 读不到 → 先沿用过本页上一条仍有效的 `next_at`（`source=cache`）；再退回本地已知周期（`source=estimate`）；都没有 → `source=unavailable` 并留帧。
+- 本地已知周期只登记有帧依据的两页：`限时贸易所` 6 小时轮换、`异星灰域` 每周一 03:00；其余页面不猜。
+- 报告行形如：`[商店统计] 限时贸易所：本轮货币 #0=503757；下次刷新 2026-11-24 17:59:40（来源=游戏倒计时，剩余=刷新剩余时间：01：56：20）`，其中「来源=推算 / 本地记录」会明写，不把推算当读到。
+
+### 缺失与不阻断
+
+- 货币或刷新读不到：`stats_missing` 记录、留帧、`diag.notify(..., "warn")`，Custom action 仍然 `return True`，购买流程继续（统计是旁路）。
+- 壳侧「统计」页的 `ap/coin/gem` 三列 CSV 与本节商店页 jsonl 是两套数据；壳侧 2026-11-24 已加「商店页读数」卡片直接读本节 jsonl（`MFAAvalonia/Helper/ShopPageStatsStore.cs`，见 P-174）。
+
+## 商店统计节点一览（2026-11-24，P-174/P-175）
+
+进店统计节点命名统一为「<页面名>_商店统计」，调用方按页面名拼节点名即可：
+
+| 页面（`custom_action_param.page`） | pipeline 文件 | 节点名 |
+|---|---|---|
+| 限时贸易所 | `assets/resource/pipeline/base/限时贸易.json` | `限时贸易_商店统计` |
+| 异星灰域 | `assets/resource/pipeline/base/异星灰域购买.json` | `异星灰域_商店统计` |
+| 罕见星尘区 | `assets/resource/pipeline/base/罕见星尘购买.json` | `罕见星尘_商店统计` |
+| 镜像竞技 | `assets/resource/pipeline/base/镜像竞技商店购买.json` | `镜像竞技_商店统计` |
+| 角斗场 | `assets/resource/pipeline/base/角斗场商店购买.json` | `角斗场_商店统计` |
+
+注意：页面名 ≠ 节点名（页面前缀「商店购买」/「镜像」「角斗场商店」是历史遗留，2026-11-24 已统一成「<页面名>_商店统计」）。
+runtime 用 `post_task` 直接给不存在的节点名时，MaaFramework 侧会「凭空造节点并 Succeeded、一条记录都不写」——调用方必须先确认节点存在
+（`tools/run_device_verify.py` 的 `_pipeline_has_node()` 就是为此加的 fail-closed 检查）。
+
+### 壳侧界面冒烟（2026-11-24 20:05）
+
+- 目的：确认「商店页读数」卡片在真壳里能渲染 `shop_pages-<account>.jsonl` 的真实读数（P-174 的界面侧）。
+- 做法：把仓库里 `config/resource_stats/shop_pages-default.jsonl`（2026-11-24 17:56–17:59 实机采集的 5 页）拷到 `dist/B/config/resource_stats/`，从 `dist/B` 直接起 `MaaCrossCoreX.exe`，点侧边栏「统计」后截图；冒烟结束删除拷贝、还原 `config.json`。
+- 结果（`D:/Trae-CN/MAA/.tmp/shell-smoke/smoke5_01_stats_max.png`）：卡片 5 行齐全，采集时间/读数/下次刷新/缺失四列按 jsonl 渲染——限时贸易所 17:56 `#0=503757` → `2026-11-24 17:59 · 游戏倒计时`；罕见星尘区 17:57 `#0=2720` → `2026-12-01 03:00`；异星灰域 17:57 `#0=10` → `2026-11-30 02:59`；镜像竞技 17:58 `#0=1394` → `2026-11-30 02:59`；角斗场 17:59 `#0=200`、下次刷新「未读到」、缺失列 `refresh_unreadable`。
+- 同页「任务前后三项资源」表在这份环境里显示「无运行记录」是正确的：仓库里 `default.jsonl` 的数据是 2026-11-02 的，落在默认「近 7 天」范围之外。
+- 环境限制（不是缺陷）：本机 `dist/B` 没有 `python/`（`dist/` 整目录在 `.gitignore`，嵌入式运行时只在发布 zip 里），壳启动时自动跑队列的话 pretask 必然失败（`Win32Exception (2) ... dist\B\python\python.exe`）。界面冒烟只点侧边栏，不点「开始任务」。
+
+### 时间字段口径（2026-11-24 定）
+
+`agent/shop_meta.py` 的 `_now()` 是 `datetime.now()`（本地时间、无时区），`build_record` 里 `ts`、`next_at` 都是 `isoformat(timespec="seconds")` 的**本地 naive 时间**。
+因此壳侧解析必须按本机本地时间解释、不做时区换算；写成 UTC 会差 8 小时（P-174 壳侧实现已按本地解析）。
+
+## 2026-11-26 读数守卫（P-212）
+
+问题现场：2026-11-26 06:09 / 06:20 两轮 `ShopPurchase` 被记成假账（coin +1925000 / -2000000 / gem -8233），根因是顶栏 OCR 多吞一位或被截断，而 `record_after` 直接 `delta = after - before`。
+
+现在的流程（全部在 `agent/resource_stats.py`）：
+
+1. **双帧读数**：`read_resources()` 抓两帧各读一次；`_merge_two_reads()` 只有「两次都成功且值相同」才采信。否则该资源记 `value=None / unstable=True`，`alt_raw`/`alt_value` 留在记录里，并 warning 一行。第二帧抓帧或读数抛异常时退回单帧（与旧行为一致），不打断任务。
+2. **体力越界**：`current > max` 或负数按识别失败处理（挡「51/240 被读成 1240/240」）。
+3. **方向守卫**（`TASK_DIRECTIONS`）：`ShopPurchase` / `ChipCraft` 金币与粲晶只减；`DailyRewards` / `MailAttachments` / `InfraShift` 只增；`StartUp` 不变。体力不判方向（嗑药增、扫荡减都合法）。表必须覆盖 pipeline 里所有 `resource_stats` 的 task 参数，测试会扫 `assets/resource/pipeline/**/*.json` 校验。
+4. **量级守卫**：金币/粲晶 `|delta| > 50% × max(|before|, |after|, 1)` 拒收（依据：三笔假账分别是余额的 83%/87%/99%，见过最大合法单任务变动 24.6%）；体力改用一管体力上限 `max(240, before.max, after.max)`。
+5. **拒收 = 不记账**：被拒收的资源 `delta` 记 `null`，jsonl after 记录新增 `rejected: {key: {reason, before, after, delta}}`，并逐条 `log.warning`（含 run_id / 任务 / 货币 / 两次读数 / 原因人话）。**不写 0、不写假数**。
+6. **证据帧**：被拒收时把 before/after 两帧落 `logs/mask_fail/`（标签 `资源统计_拒收_<货币>_<run_id>_before|after`），读数不稳定时落 `资源统计_读数不稳定_<run_id>_first|second`；路径写进 after 记录的 `evidence_frames` / `unstable_frames`。
+
+兼容性：`SCHEMA_VERSION` 仍为 1；正常路径（两次读数一致且通过守卫）的 jsonl 字段集合与旧版逐字段一致，`rejected` / `evidence_frames` / `unstable_frames` / `unstable` / `alt_raw` / `alt_value` 只在异常路径出现。
+
+## 2026-11-26 金币框加宽（P-213）
+
+真机 2026-11-26 10:59:46（case `cases/limited-ONE/20261126-105818`）出现一次**守卫误拒**：
+`拒收读数 run_id=20261126105845026588 任务=ShopPurchase 金币 before=420957 after=2095 delta=-418862 原因=magnitude`。
+证据帧的顶栏真值是 420957（整帧 OCR 在 (725,31,81,23)，置信 0.995），是**读数框太窄**读成了 2095：
+
+| 框 | 实际区域 | 该帧读数 |
+| --- | --- | --- |
+| 旧 `ocr_offset` (37,-4,133,33) / `fixed_roi` (700,32,95,28) | (690,24)-(823,57) / (700,32)-(795,60) | `2095` / `42095`（丢末位） |
+| 新 `ocr_offset` (67,2,140,28) / `fixed_roi` (720,30,140,28) | (720,30)-(860,58) | `420957`（置信 0.999） |
+
+定因：六位数时数字串起始 x≈725，旧框从 690 起把左边的星币图标边缘圈进来、右边界 823 又切掉末位，OCR 输出的框 (736,38,55,11) 只覆盖中间四位。
+
+验证（`tools/test_resource_stats_coin_roi.py`，6 例）：fixture `tools/fixtures/resource_stats/coin_420957_topbar.png` 是真机该帧 (700,18)-(880,62) 的裁剪，贴回 1280×720 黑底原位后用真 OCR 复算——新框读 `420957`、旧框读 `12095`/`42095`，红证（`MCC_RESOURCE_STATS_AGENT_DIR` 指向 HEAD 版）3 failures。同一新框在另外两帧（before 帧 420957、`cases/limited-ONE/20261126-060814/film/0025_060930.png` 304957）也整串命中。
+
+已知局限：只在本机 1280×720 上验证；七位数或不同主题描边未取样。守卫本身不改——它这次判得对（读数确实错），加宽后不再误拒。
+
+已知局限：阈值未用长跑校准（超过余额一半的**真实**大额消费会被拒收成 null，需人工看证据帧复核）；双帧第二帧是**重新截屏**，动画期间可能把正常记账判成 unstable（保守失败）；`format_summary` 的措辞未改，拒收时摘要仍打印「识别失败」，真实原因看 jsonl `rejected` 与 warning 行。
+
+
+## 2026-11-26 预期支出放行（P-214）
+
+真机 12:02 轮连买两件 R5 芯片箱（108000 + 120000 = 228000，星币 420957→192957，占余额 54%）被 50% 比例守卫整笔拒收——扣的是真钱，账本却记成 null。用户 m03236 拍板按预期支出放行：
+
+1. **登记**：`agent/limited_trade.py:record_confirmed_spend()` 只在购买确认弹窗核对通过后累计实读售价，写 `_SESSION["expected_spend"]` 并 `set_expected_spend("ShopPurchase", 累计)`；`setup` 与 stats before 各清一次。
+2. **放行**：`guard_delta(..., expected_spend=...)` 只在金币、`delta<0`、`|delta| <= 预期 × 1.05 + 1000` 时放行量级守卫；方向守卫与粲晶守卫不变。
+3. **生命周期**：before 清零 → 确认购买累加 → after 记账后取走，预期支出只对一个任务的一轮有效。
+
+因此「一次任务连买多件」的合法扣款不再被误拒，而 P-212 的两笔假账（+1925000 / -2000000）仍会被拦：它们要么方向不对，要么远超登记值。

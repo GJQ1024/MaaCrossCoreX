@@ -191,6 +191,7 @@
         },
         "action": "DoNothing",
         "next": [
+            "角斗场_读进度",
             "模拟军演_角斗场_随机模式",
             "角斗场_再入场_回主页"
         ],
@@ -219,8 +220,10 @@
         },
         "focus": "返回主页",
         "next": [
+            "[JumpBack]通用-遮罩处理",
             "首页_出击"
-        ]
+        ],
+        "next_doc": "P-231：回主页后可能压着促销弹窗（星贸凭证），先过遮罩闸门再点出击——否则点击被弹窗吞掉，要白等 20s 才由 首页_出击.on_error 恢复。"
     },
     "角斗场_收尾收工": {
         "recognition": {
@@ -252,9 +255,10 @@
         },
         "post_delay": 500,
         "next": [
-            "首页_出击",
-            "[JumpBack]子任务_进入首页"
-        ]
+            "[JumpBack]通用-遮罩处理",
+            "首页_出击"
+        ],
+        "next_doc": "P-231：进配置后返回主页时可能压着促销弹窗（星贸凭证/DISCOUNT PACK），先过遮罩闸门再点出击，避免点击被弹窗吞掉后空等 20s。"
     },
     "模拟军演_角斗场_可免费入场次数为0": {
         "recognition": {
@@ -282,7 +286,7 @@
         },
         "post_delay": 2000,
         "next": [
-            "角斗场_收尾收工"
+            "角斗场_免费次数用完留痕"
         ],
         "$__mpe_code": {
             "position": {
@@ -290,6 +294,18 @@
                 "y": 370
             }
         }
+    },
+    "角斗场_免费次数用完留痕": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "task_skip",
+        "custom_action_param": {
+            "reason": "角斗场：可免费入场次数为 0（今日免费 3 次已用完），本轮跳过，等次数刷新后再跑"
+        },
+        "next": [
+            "角斗场_收尾收工"
+        ],
+        "next_doc": "「一场没打就成功」也要能一眼看出原因：task_skip 在 agent 日志留一行 WARNING（P-236）。收尾收工 同时是 全部领取 做完后的正常成功出口，所以不许把 task_skip 挂到它身上，只能在这里留痕。"
     },
     "模拟军演_角斗场_可免费入场次数大于0": {
         "recognition": {
@@ -341,6 +357,48 @@
             "模拟军演_角斗场_随机模式_使用体力入场"
         ],
         "next_doc": "2026-11-03 点击入场前读一次区域是否出现付费货币"
+    },
+    "角斗场_读进度": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [
+                    560,
+                    440,
+                    720,
+                    90
+                ],
+                "expected": "当前第"
+            }
+        },
+        "timeout": 3000,
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "jdc_progress_seed",
+                "custom_action_param": {}
+            }
+        },
+        "next": [
+            "模拟军演_角斗场_随机模式"
+        ],
+        "next_doc": "2026-11-26 P-225：角斗场主页那句「X进行中，当前第N回合」是游戏自己写的真实进度（.tmp/p225/progress-signals.md：f0016~f0018 三帧 3/3 命中）。进地图前先读一次，只向上修正 last_stage_round，state 归零时靠它自愈。读不到就保持原值，不猜。timeout 3s：落在别的页时快速放过，不拖慢原有路径。"
+    },
+    "角斗场_推关死循环中止": {
+        "recognition": "DirectHit",
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "task_fail",
+                "custom_action_param": {
+                    "reason": "角斗场：连续3次推关未进入战斗，停止",
+                    "cleanup_entry": "通用_回主界面并结束"
+                }
+            }
+        },
+        "next": [],
+        "on_error": [],
+        "next_doc": "2026-11-26 P-225：推关节点连续 3 次都没进战（既没入战、也没靠 CLEAR 章/三张卡取证推进回合）就改道到这里明确失败并回主页，禁止「失败→回编队→再推关」无限循环。计数落在 agent/jdc_state.json 的 push_fail_streak，进战/转编队清零。"
     },
     "角斗场_付费中止": {
         "recognition": "DirectHit",
@@ -484,6 +542,17 @@
         ],
         "next_doc": "2026-11-11：失败页点完「继续」若落在编队页（当前编队可见），先回编队入口，不再只由 随机模式_选角色 一条路径到达编队。"
     },
+    "模拟军演_角斗场_战斗失败_结束": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "task_fail",
+        "custom_action_param": {
+            "reason": "角斗场：战斗失败，按界面开关结束本次角斗场任务",
+            "cleanup_entry": "通用_回主界面并结束"
+        },
+        "next": [],
+        "on_error": []
+    },
     "模拟军演_角斗场_测试版": {
         "recognition": {
             "type": "OCR",
@@ -503,6 +572,7 @@
         },
         "post_delay": 2000,
         "next": [
+            "角斗场_读进度",
             "模拟军演_角斗场_随机模式",
             "模拟军演_角斗场_随机模式_选角色"
         ],
@@ -601,7 +671,7 @@
                         462
                     ],
                     "post_character_delay": 500,
-                    "swipe_duration": 600
+                    "swipe_duration": 2000
                 }
             }
         },
@@ -873,6 +943,27 @@
                 "y": 151
             }
         }
+    },
+    "角斗场_通关章识别": {
+        "recognition": {
+            "type": "ColorMatch",
+            "param": {
+                "method": 4,
+                "lower": [
+                    0,
+                    151,
+                    151
+                ],
+                "upper": [
+                    170,
+                    255,
+                    255
+                ],
+                "count": 710,
+                "connected": false
+            }
+        },
+        "action": "DoNothing"
     },
     "角斗场_角色OCR": {
         "recognition": "OCR",

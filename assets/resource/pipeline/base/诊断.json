@@ -1,0 +1,17 @@
+{
+    "诊断_导出": {
+        "recognition": {
+            "type": "DirectHit",
+            "param": {}
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "export_diagnostics",
+                "custom_action_param": {}
+            }
+        },
+        "next": [],
+        "post_delay": 500
+    }
+}

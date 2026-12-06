@@ -12,7 +12,6 @@
                 "custom_action": "chip_synth",
                 "custom_action_param": {
                     "operation": "init",
-                    "dry_run": false,
                     "max_rounds": 1
                 }
             }

@@ -199,7 +199,7 @@ def test_row_scanner_detects_two_gold_cards_for_double_drop():
 
 def test_all_chip_stage_cases_expose_the_nested_switch():
     interface = json.loads((ROOT / "assets" / "interface.json").read_text(encoding="utf-8-sig"))
-    daily_task = next(task for task in interface["task"] if task["entry"] == "出击任务列表")
+    daily_task = next(task for task in interface["task"] if task["name"] == "每日探索")
     # 任务说明已精简为面向玩家的两行文案，芯片开关由关卡 case 自带（见下方断言）
     assert daily_task["doc"] == "刷每日探索。\n选好关卡和体力消耗方式。"
     stage = interface["option"]["关卡选择"]
@@ -208,7 +208,7 @@ def test_all_chip_stage_cases_expose_the_nested_switch():
     assert all("每日探索_按方案锁定芯片" in case.get("option", []) for case in chip_cases)
     assert all("每日探索_仓满自动清理" in case.get("option", []) for case in chip_cases)
     assert all(
-        case["pipeline_override"]["扫荡结束"]["next"] == ["进入首页"]
+        case["pipeline_override"]["扫荡结束"]["next"] == ["每日探索_回主界面"]
         for case in chip_cases
     )
     switch = interface["option"]["每日探索_按方案锁定芯片"]

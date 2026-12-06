@@ -3,8 +3,10 @@
 
 - serial：--serial > 环境变量 ADB_SERIAL，都空明确报错（不写死端口）；
 - 抓图前 device_mode.preflight（方向 mCurrentOrientation + 渲染面 + 黑屏）；
-- 每张图用 device_judge.judge_frame 判定：只有"渲染面尺寸不对"或"整帧接近全黑"
-  才判失败；弹窗遮挡只附注。截图失败即失败的语义保留，但失败原因精确。
+- 每张图用 device_judge.judge_frame 判定：只有"归一后不是 1280x720 基准画布"
+  （16:9 家族 1280x720/1600x900/1920x1080/... 都算通过）或"整帧接近全黑"才判失败；
+  弹窗遮挡只附注。通过的帧落盘前统一 LANCZOS 缩到 1280x720；manifest 里的
+  target_size 是"归一后基准画布"，原始尺寸另记 raw_width/raw_height。
 
 用法：
     python tools/capture.py --out shots/01_home -n 3 --interval 1.0
@@ -53,6 +55,18 @@ def png_size(data: bytes):
         return None
     w, h = struct.unpack(">II", data[16:24])
     return w, h
+
+
+def normalize_png(data: bytes):
+    """把原始帧缩到基准画布 1280x720（LANCZOS，只缩不放）；失败返回 None 由调用方保原字节。"""
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            rgb = img.convert("RGB").resize((TARGET_W, TARGET_H), Image.LANCZOS)
+            buf = io.BytesIO()
+            rgb.save(buf, format="PNG")
+            return buf.getvalue()
+    except Exception:  # noqa: BLE001  归一失败不该让抓图崩掉，退回原始字节
+        return None
 
 
 def now_iso():
@@ -124,24 +138,39 @@ def main():
         data = run_adb(serial, ["exec-out", "screencap", "-p"], binary=True)
         ts = now_iso()
         dims = png_size(data)
+        raw_w, raw_h = dims or (0, 0)
+        # 判据跑在"原始帧"上（判的是归一后是不是 1280x720），落盘才归一。
         if dims is None:
             lb = {"ok": False, "reason": "PNG 头解析失败"}
         else:
             lb = device_judge.judge_frame(frame_info(data))
         size_ok = bool(lb["ok"])
+        # 归一后坐标系：通过的帧一律先缩到 1280x720 基准画布再写盘，保证落盘帧与
+        # roi / 模板图同一坐标系。被判失败的帧保留原始字节——那是"非 16:9"的证据，
+        # 压成 1280x720 会把变形抹掉，反而看不出问题。
+        if size_ok and dims is not None and (raw_w, raw_h) != (TARGET_W, TARGET_H):
+            normalized = normalize_png(data)
+            if normalized is not None:
+                data = normalized
+            else:
+                note = (lb.get("note") or "归一失败，已存原始帧").lstrip("；")
+                lb = dict(lb, note=note)
         fname = f"{i:03d}.png" if size_ok else f"{i:03d}_bad.png"
         (out_dir / fname).write_bytes(data)
+        stored_w, stored_h = png_size(data) or (raw_w, raw_h)
         if size_ok:
             ok_count += 1
-        w, h = dims or (0, 0)
         if not size_ok:
             extra = f" ({lb.get('reason')})"
         elif lb.get("note"):
             extra = f" ({lb['note']})"
         else:
             extra = ""
-        print(f"[capture] {fname}: {w}x{h} {'OK' if size_ok else 'FAIL'}{extra}")
-        shots.append({"index": i, "file": fname, "width": w, "height": h,
+        print(f"[capture] {fname}: 原始 {raw_w}x{raw_h} → 落盘 {stored_w}x{stored_h} "
+              f"{'OK' if size_ok else 'FAIL'}{extra}")
+        shots.append({"index": i, "file": fname,
+                      "width": stored_w, "height": stored_h,
+                      "raw_width": raw_w, "raw_height": raw_h,
                       "size_ok": size_ok, "captured_at": ts,
                       "fill": lb.get("fill"), "bbox": [lb.get("bbox_w"), lb.get("bbox_h")],
                       "note": lb.get("note")})
@@ -149,7 +178,10 @@ def main():
     manifest = {
         "serial": serial,
         "created_at": now_iso(),
+        # target_size 语义已改（2026-11-24）：这是"归一后基准画布"（MaaFW 归一 /
+        # roi / 模板坐标系），不再断言原始帧等于它；原始尺寸看每张 shot 的 raw_*。
         "target_size": f"{TARGET_W}x{TARGET_H}",
+        "target_size_semantics": "normalized_baseline_canvas",
         "shots": shots,
     }
     (out_dir / "manifest.json").write_text(

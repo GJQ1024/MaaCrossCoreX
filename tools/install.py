@@ -48,7 +48,7 @@ DEFAULT_MFA_DIRS = (
     working_dir / "MFA",
 )
 
-# 模式 B 整包采用 GPL-3.0；壳来源与版本由此处钉定（打包与 NOTICE 同源）。
+# 模式 B 整包采用 GPL-3.0；壳来源与版本与 CI 一致（.github/workflows/install.yml）。
 MFA_SOURCE_REPO = "https://github.com/MAACrossCore/MCCAvalonia"
 MFA_VERSION = "v0.1.3"
 # 我们自己的源码仓库（与壳来源不同，不要混用）。
@@ -331,13 +331,13 @@ def install_chores() -> None:
 def normalize_instance_connection() -> None:
     """打包时统一实例连接口径：端口不写死，由启动器按扫包结果填充。
 
-    MuMu 的 adb 端口每次启动都可能重新分配（历史上 16416→16417），把端口
-    写进包只会连到过期端口，甚至连到别的实例（16384=AzurLane）。所以这里
+    MuMu 的 adb 端口每次启动都可能重新分配，把端口写进包只会连到过期端口，
+    甚至连到别的实例。所以这里
     AdbSerial 一律留空，真正的值由 launcher/launch-automation.ps1 在启动前
     扫描“唯一装了交错战线”的实例后写入。
 
-    extras.mumu.index 是实例编号而不是端口，固定为 1（JCZX）：默认 0 会指向
-    AzurLane（另一项目的 is_main 实例），切到 MuMu 控制器时会连错。
+    extras.mumu.index 是实例编号而不是端口，固定为 1（<实例>）：默认 0 会指向
+    <其它实例>（另一项目的 is_main 实例），切到 MuMu 控制器时会连错。
     """
     path = install_path / "config" / "instances" / "default.json"
     if not path.is_file():
@@ -379,6 +379,28 @@ def install_agent() -> None:
         shutil.copy2(example, config_dir / "orders_source.example.json")
 
 
+# 运行期必需配置：必须随发布产物一起发出，否则打包版里的商店类任务直接不可用。
+# 2026-11-26（P-168 后续）：agent/store_purchase.py:42 与 agent/limited_trade.py:52
+# 都从 PROJECT_ROOT/config/purchase_whitelist.json 读；本脚本以前从不复制 config，
+# 于是打包版里芯片箱整类静默不买、商店任务直接 FileNotFoundError。
+# 只列这一个文件：绝不整目录覆盖，用户的 config/instances 等运行期数据保持原样。
+PUBLISH_CONFIG_FILES = ("config/purchase_whitelist.json",)
+
+
+def install_publish_config() -> None:
+    """只复制运行期必需的单个配置文件，不动 config/ 下的其它内容。"""
+    for relative in PUBLISH_CONFIG_FILES:
+        source = working_dir / relative
+        if not source.is_file():
+            # 发布产物缺这份配置 = 商店任务在用户机上必然失败，宁可打包失败。
+            print(f"Error: required release config missing: {source}")
+            sys.exit(1)
+        target = install_path / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+        print(f"Copied required release config: {relative}")
+
+
 def install_scripts() -> None:
     """把 scripts/ 打进产物：pretask（横屏预检）脚本在这里。
 
@@ -418,8 +440,8 @@ def _resolve_mfa_dir() -> Path | None:
 def install_shell() -> None:
     """模式 B：把 MFAAvalonia 壳复制进产物。
 
-    从 MFA Release 下载解压后的目录直接 rsync 进 install/。
-    这里用本地已有的壳副本（gui-eval/MFA 或 --mfa-dir）。
+    复用 CI 的做法（.github/workflows/install.yml）：从 Release 下载的 MFA 目录
+    直接 rsync 进 install/。这里用本地已有的壳副本（gui-eval/MFA 或 --mfa-dir）。
     """
     mfa_dir = _resolve_mfa_dir()
     if mfa_dir is None:
@@ -436,7 +458,9 @@ def install_shell() -> None:
         dirs_exist_ok=True,
         # 壳自带的 runtimes 会被我们的 MaaFramework 原生库覆盖（install_deps 后执行），
         # 这里先不删，install_deps 会以 dirs_exist_ok 合并。
-        ignore=shutil.ignore_patterns("logs", "temp", "debug", "backup", "__pycache__"),
+        ignore=shutil.ignore_patterns(
+            ".git", "logs", "temp", "debug", "backup", "__pycache__"
+        ),
     )
 
 
@@ -487,9 +511,16 @@ def _write_notice() -> None:
 
 def clean_output() -> None:
     """清空输出目录，避免上一次构建的残留混进新产物。"""
-    if install_path.exists():
-        shutil.rmtree(install_path)
     install_path.mkdir(parents=True, exist_ok=True)
+    # dist/B may be a Git checkout used by the shell workspace. Preserve its
+    # repository metadata and remove only generated release content.
+    for child in install_path.iterdir():
+        if child.name == ".git":
+            continue
+        if child.is_dir():
+            shutil.rmtree(child)
+        else:
+            child.unlink()
 
 
 if __name__ == "__main__":
@@ -506,6 +537,7 @@ if __name__ == "__main__":
     install_python_runtime()
     install_agent_dependency_wheels()
     install_agent()
+    install_publish_config()
     install_scripts()
 
     mode = "B (with shell, GPL-3.0)" if with_shell else "A (no shell, MIT)"

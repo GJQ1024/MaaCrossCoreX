@@ -9,7 +9,10 @@ pretask_landscape.py / device_mode.py / capture.py 共用本模块。
   1. 方向：dumpsys display 的 mCurrentOrientation（0/2=竖，1/3=横）。
      物理帧 `wm size` 恒为 720x1280（竖面板、host 旋转 canvas 输出横屏），
      与方向无关，不作判据。
-  2. 渲染面尺寸：帧恰为 1280x720（MAA 实际拿到的画面）。
+  2. 渲染面尺寸：按 MaaFW 的 short-side 归一算，不看原始像素是否等于 1280x720——
+     pred_w = round(720 * w / h)（w>h），abs(pred_w - 1280) <= 1 即通过；归一后
+     就是 1280x720 基准画布（roi / 模板坐标系）。MCC_STRICT_720P=1 退回旧口径
+     （原始帧必须精确 1280x720），发版降级用。
   3. 渲染有效性：整帧暗像素占比 > 95% 才算黑屏；弹窗/黑边只会让非黑占比
      （fill）下降，一律只作附注。禁止用非黑区包围盒宽高比/覆盖率推断方向——
      弹窗黑背景实测把 bbox 挤成 1232x539（宽高比 2.286）而被误判"压扁"，
@@ -18,11 +21,18 @@ pretask_landscape.py / device_mode.py / capture.py 共用本模块。
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import time
 
-EXPECTED_W, EXPECTED_H = 1280, 720
+SHORT_SIDE = 720                   # assets/interface.json 的 display_short_side（归一短边）
+BASELINE_W, BASELINE_H = 1280, 720  # 归一后的基准画布（roi / 模板坐标系都按它写）
+# 旧名保留给下游（capture.py 等按 EXPECTED_W/H 引用），语义已改成「基准画布」，
+# 不再是「原始帧必须等于它」。
+EXPECTED_W, EXPECTED_H = BASELINE_W, BASELINE_H
+SIZE_TOLERANCE = 1                 # 归一后长边允许 ±1：python round 半偶舍入 vs C# AwayFromZero 最多差 1
+
 BLACK_THRESHOLD = 12      # 单像素暗判定阈值（三通道均低于它算暗像素）
 BLACK_FRAME_RATIO = 0.95  # 全帧暗像素占比超过它 = 渲染黑屏（弹窗黑边远达不到）
 POPUP_FILL_HINT = 0.5     # 非黑占比低于它时附注"画面偏暗/有弹窗遮挡"，不影响判定
@@ -33,6 +43,71 @@ DENSITY = "240"
 
 ORIENTATION_PORTRAIT = (0, 2)
 ORIENTATION_LANDSCAPE = (1, 3)
+
+
+def strict_720p() -> bool:
+    """MCC_STRICT_720P=1 时退回旧口径：原始帧必须精确 1280x720（发版降级开关）。"""
+    return os.environ.get("MCC_STRICT_720P", "").strip() == "1"
+
+
+def normalized_size(w: int, h: int) -> tuple[int, int]:
+    """MaaFW 归一后的渲染面尺寸（短边固定 SHORT_SIDE=720，长边按比例取整）。
+
+    依据 MaaFramework source/MaaFramework/Controller/ControllerAgent.cpp:1268-1325
+    （short-side 分支 :1300-1310）把任意帧 resize 成「短边 720、长边
+    round(720 * 长边 / 短边)」，点击坐标 :1220-1241 再自动反映射；
+    所以判据要判「归一后是不是 1280x720」，不是「原始帧是不是 1280x720」。
+    """
+    if w <= 0 or h <= 0:
+        return 0, 0
+    long_side, short_side = (w, h) if w >= h else (h, w)
+    pred_long = int(round(SHORT_SIDE * long_side / short_side))
+    return (pred_long, SHORT_SIDE) if w >= h else (SHORT_SIDE, pred_long)
+
+
+def baseline_hint() -> str:
+    """拒绝时的可执行建议；档位口径见 docs/device.md:404-418。"""
+    return (
+        "改法：把模拟器分辨率切到 16:9 档位——tablet.2 = 1280x720 @240（当前口径）、"
+        "tablet.0 = 1920x1080 @280、tablet.3 = 960x540 @220；改完按 docs/device.md "
+        "完整重启实例（不要自动 launch）再重跑预检"
+    )
+
+
+def size_verdict(w: int, h: int) -> tuple[bool, str]:
+    """渲染面尺寸判定（唯一实现；pretask / capture / account_switch / C# 壳同口径）。
+
+    通过 ⇔ w>h 且 abs(round(SHORT_SIDE * w / h) - BASELINE_W) <= SIZE_TOLERANCE，
+    即「归一后是不是 1280x720 基准画布」。非 16:9（含竖屏/方形）一律拒绝。
+    返回 (ok, reason)；reason 必含原始尺寸、预测归一尺寸与可执行建议。
+    """
+    if w <= 0 or h <= 0:
+        return False, f"分辨率不符：读不到有效帧尺寸（{w}x{h}）。{baseline_hint()}"
+    if strict_720p():
+        if (w, h) == (BASELINE_W, BASELINE_H):
+            return True, ""
+        return False, (
+            f"MCC_STRICT_720P=1 要求原始帧精确 {BASELINE_W}x{BASELINE_H}，"
+            f"当前 {w}x{h}；取消该环境变量即回到 16:9 归一判据"
+        )
+    pred_w, pred_h = normalized_size(w, h)
+    if w <= h:
+        return False, (
+            f"分辨率不符：原始帧 {w}x{h} 是竖屏/方形（会被归一成 {pred_w}x{pred_h}），"
+            f"横屏才能跑。{baseline_hint()}"
+        )
+    if abs(pred_w - BASELINE_W) <= SIZE_TOLERANCE:
+        return True, ""
+    return False, (
+        f"分辨率不符：原始帧 {w}x{h} 会被归一成 {pred_w}x{pred_h}，"
+        f"与 {BASELINE_W}x{BASELINE_H} 基准画布不符（归一后长边应为 "
+        f"{BASELINE_W}±{SIZE_TOLERANCE}）；{baseline_hint()}"
+    )
+
+
+def is_16x9_720_equivalent(w: int, h: int) -> bool:
+    """只要布尔结果的便捷包装（调用方不再自己拼判据）。"""
+    return size_verdict(w, h)[0]
 
 # 待机画面分两类（2026-11-06 用户澄清后拆分，此前混为一谈）：
 #
@@ -153,8 +228,18 @@ def _restore_wm(serial: str, adb_path: str, original: dict, log=print) -> None:
     log(f"  回滚 wm density {density_target} → exit={code} {out.strip() or err.strip()}")
 
 
-def ensure_density(serial: str, adb_path: str = "adb", log=print) -> bool:
-    """只在密度与目标不一致时写；写失败按原值回滚（原无 Override 则 reset）。"""
+def ensure_density(serial: str, adb_path: str = "adb", log=print,
+                   size_changed: bool = False) -> bool:
+    """只在「本次确实改过分辨率」且密度与目标不一致时写；失败按原值回滚。
+
+    为什么加 size_changed 闸门（2026-11-24）：旧实现每次 --apply 都无条件跑一次
+    `wm density`，即使分辨率本来就是目标值也重写设备；而写 density 会触发 MuMu
+    重算渲染面，正是「本来好的设备被写坏」的来源之一。调用方在没写分辨率时
+    传 size_changed=False（默认），此处直接跳过、不碰设备。
+    """
+    if not size_changed:
+        log("本次未改动分辨率，跳过 wm density 写入（不碰设备）")
+        return True
     state = read_wm_state(serial, adb_path)
     current = state.get("density_override") or state.get("density_physical")
     if current == DENSITY:
@@ -385,15 +470,9 @@ def judge_frame(frame_info: dict) -> dict:
     弹窗遮挡只产生 note 附注，ok 保持 True。
     """
     w, h = frame_info.get("w", 0), frame_info.get("h", 0)
-    if w != EXPECTED_W or h != EXPECTED_H:
-        return {
-            "ok": False,
-            "reason": (
-                f"分辨率不符：期望 {EXPECTED_W}×{EXPECTED_H} 横屏（tablet.3），"
-                f"当前渲染面 {w}×{h}"
-            ),
-            "w": w, "h": h,
-        }
+    size_ok, size_reason = size_verdict(w, h)
+    if not size_ok:
+        return {"ok": False, "reason": size_reason, "w": w, "h": h}
     if is_black_frame(frame_info):
         fill = frame_info.get("fill") or 0.0
         return {

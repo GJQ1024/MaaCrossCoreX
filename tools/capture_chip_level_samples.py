@@ -174,7 +174,7 @@ class SampleAction(CustomAction):
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--address", default="127.0.0.1:5555")
+    parser.add_argument("--address", default=None)
     parser.add_argument("--levels", default="2,3")
     parser.add_argument("--on-page", action="store_true",
                         help="已经停在芯片合成页时用：跳过导航，直接跑扫描动作")

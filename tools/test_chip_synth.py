@@ -3,13 +3,20 @@
 
 from pathlib import Path
 from types import SimpleNamespace
+import contextlib
+import io
+import json
+import logging
 import os
 import sys
+import tempfile
 
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "agent"))
+# 红测用：MCC_CHIP_SYNTH_AGENT_DIR 指向改前备份目录，同一份测试跑老实现必须变红。
+AGENT_DIR = Path(os.environ.get("MCC_CHIP_SYNTH_AGENT_DIR") or (ROOT / "agent"))
+sys.path.insert(0, str(AGENT_DIR))
 
 import chip_synth  # noqa: E402
 
@@ -95,11 +102,11 @@ def test_icon_point_lands_on_chip_icon():
 
 
 class _FakeSynth:
-    def __init__(self, options, dry_run):
+    def __init__(self, options, dry_run=False):
         self.options = options
         self.dry_run = dry_run
         self.dir = Path("sandbox/test")
-        self.report = {"status": "running"}
+        self.report = {"status": "running", "mode": "REAL"}
 
     def flush(self):
         pass
@@ -393,7 +400,8 @@ def test_unknown_detail_blocks_synthesis():
     action._synth_once = lambda *args, **kwargs: synth_calls.append(1)
     context = SimpleNamespace(tasker=SimpleNamespace(running=True))
     try:
-        ok = action._process_skill(context, session, "连击", entry)
+        with _temp_steps():
+            ok = action._process_skill(context, session, "连击", entry)
     finally:
         for name in ("_clear_slots", "_apply_filter", "_list_empty", "_scan",
                      "_select_three", "_synth_once"):
@@ -403,6 +411,9 @@ def test_unknown_detail_blocks_synthesis():
     assert entry["status"] == "incomplete"
     assert synth_calls == [] and entry["rounds"] == 0
     assert any("明细未知" in note for note in entry["notes"])
+    # P-161：出口码要落到 entry，让报告能分清「为什么一张没合」
+    assert entry["exit_reason"] == chip_synth.SKIP_INCOMPLETE
+    assert entry["skipped"] is True
 
 
 def _patch_scan_primitives(open_ok, cells_move, present=None):
@@ -428,31 +439,37 @@ def _patch_scan_primitives(open_ok, cells_move, present=None):
     return restore
 
 
-def test_scan_marks_unknown_when_detail_will_not_open():
+def test_scan_never_opens_detail():
+    """P-161（用户 m09198）：扫描只数卡，一张详情都不长按；unknown 由选卡阶段判定。"""
     action = chip_synth.ChipSynthAction()
     session = SimpleNamespace(report={}, options={"threshold": [2, 1, 1, 1],
                                                  "threshold_raw": "2/1/1/1"})
     entry = {"skill": "连击", "scanned": 0, "locked_skipped": 0, "notes": [], "cards": []}
-    restore = _patch_scan_primitives(open_ok=False, cells_move=0.0)
+    opened = []
+    restore = _patch_scan_primitives(open_ok=True, cells_move=0.0)
+    original_open = chip_synth._open_detail
+    chip_synth._open_detail = lambda *a, **k: opened.append(1) or original_open(*a, **k)
     try:
         candidates = action._scan(SimpleNamespace(), session, "连击", entry)
     finally:
+        chip_synth._open_detail = original_open
         restore()
 
-    assert candidates == [] and entry["cards"] == []
-    assert entry["unknown"] == 1
-    assert entry["unknown_cards"][0]["reason"].startswith("详情打不开")
-    assert any("明细未知" in note for note in entry["notes"])
+    assert len(candidates) == 1 and opened == []
+    assert entry["scanned"] == 1 and entry.get("unknown", 0) == 0
+    assert entry["read_scope"] == chip_synth.READ_SCOPE
+    assert session.report["read_scope"] == chip_synth.READ_SCOPE
 
 
-def test_scan_only_reads_first_row_three_cells():
+def test_scan_counts_cards_without_reading_details():
     action = chip_synth.ChipSynthAction()
     session = SimpleNamespace(report={}, options={"threshold": [2, 1, 1, 1],
                                                  "threshold_raw": "2/1/1/1"})
     entry = {"skill": "连击", "scanned": 0, "locked_skipped": 0, "notes": [], "cards": []}
     present = {(x, chip_synth.GRID_ROWS[0]) for x in chip_synth.GRID_COLS}
     restore = _patch_scan_primitives(open_ok=True, cells_move=9.9, present=present)
-    action._read_detail = lambda _context, _evidence=None: _detail(1, (5, 5, 5))
+    action._read_detail = lambda _context, _evidence=None: (_ for _ in ()).throw(
+        AssertionError("扫描阶段不许读详情"))
     try:
         candidates = action._scan(SimpleNamespace(), session, "连击", entry)
     finally:
@@ -460,30 +477,32 @@ def test_scan_only_reads_first_row_three_cells():
         del action._read_detail
 
     assert len(candidates) == 3
-    assert entry["scanned"] == 3 and entry["scanned_scope"] == "first_row_only"
-    assert session.report["scanned_scope"] == "first_row_only"
+    assert entry["scanned"] == 3 and entry["scanned_scope"] == "rows_until_three"
+    assert session.report["scanned_scope"] == "rows_until_three"
     assert session.report.get("scan_truncated") is not True
-    assert not any("本轮结束" in note for note in entry["notes"])
+    # 第一行就够 3 张 → 不多看第二行
+    assert entry["scanned_rows"] == 1
+    assert {card["detail"] for card in entry["cards"]} == {""}
 
 
-def test_scan_stops_when_first_row_not_all_hit():
+def test_scan_collects_two_rows_when_first_row_partial():
+    """第一行只有 2 格有卡、第二行有卡 → 两行都数进来（只数卡，不判命中）。"""
     action = chip_synth.ChipSynthAction()
     session = SimpleNamespace(report={}, options={"threshold": [2, 1, 1, 1],
                                                  "threshold_raw": "2/1/1/1"})
     entry = {"skill": "连击", "scanned": 0, "locked_skipped": 0, "notes": [], "cards": []}
-    present = {(x, chip_synth.GRID_ROWS[0]) for x in chip_synth.GRID_COLS}
-    details = iter([_detail(1, (5, 5, 5)), _detail(1, (5, 5, 5)), _detail(3, (0, 0, 0))])
-    restore = _patch_scan_primitives(open_ok=True, cells_move=9.9, present=present)
-    action._read_detail = lambda _context, _evidence=None: next(details)
+    present = {(chip_synth.GRID_COLS[0], chip_synth.GRID_ROWS[0]),
+               (chip_synth.GRID_COLS[1], chip_synth.GRID_ROWS[0]),
+               (chip_synth.GRID_COLS[0], chip_synth.GRID_ROWS[1])}
+    restore = _patch_scan_primitives(open_ok=True, cells_move=0.0, present=present)
     try:
         candidates = action._scan(SimpleNamespace(), session, "连击", entry)
     finally:
         restore()
-        del action._read_detail
 
-    assert len(candidates) == 2  # 第三张没命中 → 本轮结束，不往下翻找
+    assert len(candidates) == 3
     assert entry["scanned"] == 3
-    assert any("不往下翻找" in note for note in entry["notes"])
+    assert entry["scanned_rows"] == 2
 
 
 def _four_row_groups():
@@ -597,7 +616,7 @@ def test_main_level_width_unreadable_is_unknown():
         chip_synth._digit_width = original
 
 
-def test_init_mode_panel_first_env_override():
+def test_init_always_uses_real_synthesis_mode():
     action = chip_synth.ChipSynthAction()
     context = SimpleNamespace(override_next=lambda *args: None,
                               tasker=SimpleNamespace(running=True))
@@ -606,11 +625,10 @@ def test_init_mode_panel_first_env_override():
     created = []
 
     class _CaptureSession:
-        def __init__(self, options, dry_run):
+        def __init__(self, options):
             self.options = options
-            self.dry_run = dry_run
             self.dir = Path("sandbox/test")
-            self.report = {"status": "running"}
+            self.report = {"status": "running", "mode": "REAL"}
             self.max_rounds = None
             created.append(self)
 
@@ -624,25 +642,14 @@ def test_init_mode_panel_first_env_override():
     try:
         for name in env_names:
             os.environ.pop(name, None)
-        # 面板默认「真跑」：参数里没有 dry_run 也按真跑
         action._init(context, None, {"max_rounds": 5})
-        assert created[-1].dry_run is False and created[-1].max_rounds == 5
         assert created[-1].report["mode"] == "REAL"
-        assert created[-1].report["mode_source"] == "panel:芯片合成_执行模式"
-        # 面板选「干跑」：dry_run=true 生效
-        action._init(context, None, {"dry_run": True})
-        assert created[-1].dry_run is True
-        assert created[-1].report["mode"] == "DRY RUN"
-        # 环境变量只作调试覆盖，优先级高于面板
-        os.environ["LAA_CHIP_SYNTH_REAL"] = "1"
-        os.environ["LAA_CHIP_SYNTH_MAX_ROUNDS"] = "1"
+        assert created[-1].max_rounds == 5
         action._init(context, None, {"dry_run": True, "max_rounds": 5})
-        assert created[-1].dry_run is False and created[-1].max_rounds == 1
-        assert created[-1].report["mode_source"] == "env:LAA_CHIP_SYNTH_REAL"
+        assert created[-1].report["mode"] == "REAL"
         os.environ["LAA_CHIP_SYNTH_REAL"] = "0"
         action._init(context, None, {})
-        assert created[-1].dry_run is True
-        assert created[-1].report["mode_source"] == "env:LAA_CHIP_SYNTH_REAL"
+        assert created[-1].report["mode"] == "REAL"
     finally:
         for name, value in saved.items():
             if value is None:
@@ -651,6 +658,422 @@ def test_init_mode_panel_first_env_override():
                 os.environ[name] = value
         chip_synth._config_options = original_config
         chip_synth._Synth = original_synth
+
+
+def _run_init_with_config(config):
+    """用给定 _config_options 返回值跑一次 _init，返回 (report, override 调用)。"""
+    action = chip_synth.ChipSynthAction()
+    calls = []
+    context = SimpleNamespace(override_next=lambda node, nxt: calls.append((node, list(nxt))))
+    original_config = chip_synth._config_options
+    original_synth = chip_synth._Synth
+    chip_synth._config_options = lambda: dict(config)
+    chip_synth._Synth = _FakeSynth
+    try:
+        action._init(context, None, {"dry_run": True})
+        report = chip_synth._SESSION["synth"].report
+    finally:
+        chip_synth._config_options = original_config
+        chip_synth._Synth = original_synth
+    return report, calls
+
+
+def _capture_stdout(fn):
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        fn()
+    return buffer.getvalue()
+
+
+def test_skip_reason_no_main_skill():
+    report, calls = _run_init_with_config({
+        "skills": [], "threshold": "2/1/1/1", "config_state": "ok",
+        "config_path": "config/instances/default.json", "skills_declared": [],
+    })
+    assert report["status"] == "skip"
+    assert report["skip_reason"] == chip_synth.SKIP_NO_MAIN_SKILL == "no_main_skill"
+    assert report["skip_detail"] == "面板「芯片合成_主技能」未勾选任何技能（config/instances/default.json）"
+    assert report["notes"][0].startswith("跳过（no_main_skill）：")
+    assert report["config_state"] == "ok"
+    assert report["config_path"] == "config/instances/default.json"
+    assert calls == [("芯片合成_初始化", ["芯片合成_跳过"])]
+
+
+def test_skip_reason_config_missing():
+    report, calls = _run_init_with_config({
+        "skills": [], "threshold": "2/1/1/1", "config_state": "config_missing",
+        "config_path": "config/instances/default.json", "skills_declared": [],
+    })
+    assert report["status"] == "skip"
+    assert report["skip_reason"] == "config_missing"
+    assert report["skip_detail"] == "实例配置不可用：config/instances/default.json（config_missing）"
+    assert report["notes"][0].startswith("跳过（config_missing）：")
+    assert calls == [("芯片合成_初始化", ["芯片合成_跳过"])]
+
+
+def test_skip_reasons_are_distinguishable():
+    """没勾技能 vs 配置没读到：reason 和 notes 文案都必须不同，事后才能分清。"""
+    no_skill, _ = _run_init_with_config({
+        "skills": [], "threshold": "2/1/1/1", "config_state": "ok",
+        "config_path": "p.json", "skills_declared": [],
+    })
+    missing, _ = _run_init_with_config({
+        "skills": [], "threshold": "2/1/1/1", "config_state": "config_missing",
+        "config_path": "p.json", "skills_declared": [],
+    })
+    assert no_skill["skip_reason"] != missing["skip_reason"]
+    assert no_skill["notes"][0] != missing["notes"][0]
+    assert no_skill["skip_detail"] != missing["skip_detail"]
+
+
+def test_skip_reason_skill_filtered():
+    report, calls = _run_init_with_config({
+        "skills": [], "threshold": "2/1/1/1", "config_state": "ok",
+        "config_path": "p.json", "skills_declared": ["不存在技能Z"],
+    })
+    assert report["status"] == "skip"
+    assert report["skip_reason"] == "skill_filtered"
+    assert report["skills_declared"] == ["不存在技能Z"]
+    assert "不存在技能Z" in report["skip_detail"]
+    assert "都不在支持列表" in report["skip_detail"]
+    assert calls == [("芯片合成_初始化", ["芯片合成_跳过"])]
+
+
+def test_notify_prints_one_warn_line_on_skip_only():
+    """面板唯一可见出口：跳过时 stdout 恰有 1 行 warn:，ready 时 0 行。"""
+    skip_out = _capture_stdout(lambda: _run_init_with_config({
+        "skills": [], "threshold": "2/1/1/1", "config_state": "ok",
+        "config_path": "p.json", "skills_declared": [],
+    }))
+    skip_lines = [line for line in skip_out.splitlines() if line.startswith("warn: ")]
+    assert len(skip_lines) == 1, skip_out
+    assert "no_main_skill" in skip_lines[0]
+
+    ready_out = _capture_stdout(lambda: _run_init_with_config({
+        "skills": ["连击"], "threshold": "2/1/1/1", "config_state": "ok",
+        "config_path": "p.json", "skills_declared": ["连击"],
+    }))
+    ready_lines = [line for line in ready_out.splitlines() if line.startswith("warn: ")]
+    assert ready_lines == [], ready_out
+
+
+def test_config_snapshot_four_states():
+    original = chip_synth.instance_config_path
+    with tempfile.TemporaryDirectory() as raw:
+        root = Path(raw)
+        path = root / "default.json"
+        chip_synth.instance_config_path = lambda: path
+        try:
+            # 1. 缺文件
+            assert chip_synth._config_snapshot() == (None, "config_missing", path)
+            # 2. 坏 JSON
+            path.write_text("{不是 json", encoding="utf-8")
+            assert chip_synth._config_snapshot() == (None, "config_bad_json", path)
+            # 3. 有 TaskItems 但没有「芯片合成」
+            path.write_text(json.dumps({"TaskItems": [{"name": "芯片制造"}]}), encoding="utf-8")
+            assert chip_synth._config_snapshot() == (None, "no_task_item", path)
+            # 4. 正常：拿到任务项，状态 ok，旧符号 _task_item 仍可用
+            item = {"name": "芯片合成", "option": []}
+            path.write_text(json.dumps({"TaskItems": [{"name": "芯片制造"}, item]}), encoding="utf-8")
+            got, state, got_path = chip_synth._config_snapshot()
+            assert state == "ok" and got == item and got_path == path
+            assert chip_synth._task_item() == item
+        finally:
+            chip_synth.instance_config_path = original
+
+
+def _skip_config(**overrides):
+    config = {
+        "skills": [], "threshold": "2/1/1/1", "config_state": "ok",
+        "config_path": "p.json", "skills_declared": [],
+    }
+    config.update(overrides)
+    return config
+
+
+def test_skip_notify_carries_quality_declaration():
+    """P-146：面板那一行要写清「面板品质=… → 实际 R5」，没声明就写「未声明」。"""
+    undeclared = _capture_stdout(
+        lambda: _run_init_with_config(_skip_config()))
+    skip_lines = [line for line in undeclared.splitlines() if line.startswith("warn: ")]
+    assert len(skip_lines) == 1, undeclared
+    assert "面板品质=未声明 → 实际 R5" in skip_lines[0], skip_lines[0]
+
+    declared = _capture_stdout(
+        lambda: _run_init_with_config(_skip_config(qualities_declared=["R4"])))
+    skip_lines = [line for line in declared.splitlines() if line.startswith("warn: ")]
+    assert len(skip_lines) == 1, declared
+    assert "面板品质=R4 → 实际 R5" in skip_lines[0], skip_lines[0]
+
+
+def test_skip_stage_written_to_task_steps():
+    """P-147：跳过分支必须往 task_steps.jsonl 补一条 result="skip" 的 stage，
+    原来的 enter 行保留，且 enter 的 detail 同时带「跳过=」「声明=」。"""
+    original_steps = chip_synth.diag._STEP_FILE
+    with tempfile.TemporaryDirectory() as raw:
+        root = Path(raw)
+        steps_path = root / "logs" / "task_steps.jsonl"
+        steps_path.parent.mkdir(parents=True)
+        chip_synth.diag._STEP_FILE = steps_path
+        try:
+            _run_init_with_config(_skip_config(qualities_declared=["R4"]))
+            lines = steps_path.read_text(encoding="utf-8").splitlines()
+        finally:
+            chip_synth.diag._STEP_FILE = original_steps
+
+    items = [json.loads(line) for line in lines if line.strip()]
+    stages = [item for item in items if item.get("kind") == "stage"]
+    skip_stages = [item for item in stages if item.get("result") == "skip"]
+    assert len(skip_stages) == 1, stages
+    assert skip_stages[0]["stage"] == "芯片合成·SKIP_no_main_skill"
+    assert skip_stages[0]["detail"]
+    enter_stages = [item for item in stages if item.get("result") == "enter"]
+    assert len(enter_stages) == 1, stages
+    detail = enter_stages[0]["detail"]
+    assert "跳过=no_main_skill" in detail, detail
+    assert "声明=R4" in detail, detail
+
+
+def test_skip_code_whitelist_matches_early_exits():
+    assert chip_synth.SKIP_CODES == frozenset({
+        "no_main_skill", "skill_filtered", "config_missing",
+        "config_unreadable", "config_bad_json", "no_task_item",
+        "stock_short", "select_three_short", "incomplete",
+        "no_currency", "currency_unreadable",
+    })
+    assert chip_synth.SKIP_NO_MAIN_SKILL in chip_synth.SKIP_CODES
+    assert chip_synth.SKIP_SKILL_FILTERED in chip_synth.SKIP_CODES
+    for code in (chip_synth.SKIP_STOCK_SHORT, chip_synth.SKIP_SELECT_THREE_SHORT,
+                 chip_synth.SKIP_INCOMPLETE, chip_synth.SKIP_NO_CURRENCY,
+                 chip_synth.SKIP_CURRENCY_UNREADABLE):
+        assert code in chip_synth.SKIP_CODES, code
+
+
+def test_skip_code_outside_whitelist_raises():
+    """与 order_fetch 同口径：白名单外的码没有消费方，必须 ValueError。"""
+    try:
+        chip_synth._skip_stage("not_registered", "x")
+    except ValueError as exc:
+        assert "not_registered" in str(exc), str(exc)
+    else:
+        raise AssertionError("白名单外的跳过码必须抛 ValueError")
+
+
+# ---------------------------------------------------------------- P-161 扫描范围/出口
+
+class _CaptureLog(logging.Handler):
+    def __init__(self):
+        super().__init__()
+        self.lines = []
+
+    def emit(self, record):
+        self.lines.append(record.getMessage())
+
+
+@contextlib.contextmanager
+def _temp_steps():
+    """把 diag 的 task_steps.jsonl 指到临时目录，测试不许往仓库 logs/ 里写脏数据。"""
+    original_steps = chip_synth.diag._STEP_FILE
+    with tempfile.TemporaryDirectory() as raw:
+        path = Path(raw) / "logs" / "task_steps.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        chip_synth.diag._STEP_FILE = path
+        try:
+            yield path
+        finally:
+            chip_synth.diag._STEP_FILE = original_steps
+
+
+def _skip_stage_rows(path):
+    if not Path(path).exists():
+        return []
+    items = [json.loads(line) for line in Path(path).read_text(encoding="utf-8").splitlines()
+             if line.strip()]
+    return [item for item in items
+            if item.get("kind") == "stage" and item.get("result") == "skip"]
+
+
+class _RunSession:
+    """跑 _run 的最小会话：report 里有 skill_runs / 币值 / 模式。"""
+
+    def __init__(self):
+        self.shots = []
+        self.dry_run = False
+        self.max_rounds = None
+        self.options = {"skills": ["连击"], "threshold": [2, 1, 1, 1],
+                        "threshold_raw": "2/1/1/1"}
+        self.report = {"mode": "REAL", "currency_before": 19061, "currency_after": 19061,
+                       "produced": [], "skill_runs": [], "status": "running",
+                       "truncated": False}
+
+    def shot(self, _context, name):
+        self.shots.append(name)
+        return name
+
+    def flush(self):
+        pass
+
+
+def _patch_process_fast(action):
+    action._clear_slots = lambda *args, **kwargs: True
+    action._apply_filter = lambda *args, **kwargs: True
+    action._list_empty = lambda *args, **kwargs: False
+    action._currency = lambda *args, **kwargs: 19061
+
+
+def _unpatch_process_fast(action):
+    for name in ("_clear_slots", "_apply_filter", "_list_empty", "_currency"):
+        delattr(action, name)
+
+
+def test_scan_collects_both_rows():
+    """两行都有卡 → 都数进来（只数卡，不读详情、不判命中）。"""
+    action = chip_synth.ChipSynthAction()
+    session = SimpleNamespace(report={}, options={"threshold": [2, 1, 1, 1],
+                                                 "threshold_raw": "2/1/1/1"})
+    entry = {"skill": "连击", "scanned": 0, "locked_skipped": 0, "notes": [], "cards": []}
+    present = {(x, chip_synth.GRID_ROWS[row]) for row in (0, 1) for x in chip_synth.GRID_COLS}
+    reads = []
+
+    def fake_read(_context, _evidence=None):
+        reads.append(1)
+        return _detail(1, (1, 1, 1))
+
+    restore = _patch_scan_primitives(open_ok=True, cells_move=9.9, present=present)
+    action._read_detail = fake_read
+    try:
+        candidates = action._scan(SimpleNamespace(), session, "连击", entry)
+    finally:
+        restore()
+        del action._read_detail
+
+    assert len(candidates) == 6 and reads == []
+    assert entry["scanned"] == 6 and entry["scanned_rows"] == 2
+    assert not any("仍只有" in note for note in entry["notes"])
+
+
+def test_scan_fewer_than_three_writes_note():
+    """可见不足 3 张：收尾写明张数，供 stock_short 诊断引用。"""
+    action = chip_synth.ChipSynthAction()
+    session = SimpleNamespace(report={}, options={"threshold": [2, 1, 1, 1],
+                                                 "threshold_raw": "2/1/1/1"})
+    entry = {"skill": "连击", "scanned": 0, "locked_skipped": 0, "notes": [], "cards": []}
+    present = {(chip_synth.GRID_COLS[0], chip_synth.GRID_ROWS[0]),
+               (chip_synth.GRID_COLS[1], chip_synth.GRID_ROWS[0])}
+    restore = _patch_scan_primitives(open_ok=True, cells_move=0.0, present=present)
+    try:
+        candidates = action._scan(SimpleNamespace(), session, "连击", entry)
+    finally:
+        restore()
+
+    assert len(candidates) == 2 and entry["scanned"] == 2
+    assert any("不足 3 张" in note for note in entry["notes"])
+    assert entry["scanned_scope"] == "rows_until_three"
+
+
+def test_scan_row_cap_is_two_and_honoured():
+    """MAX_SCAN_ROWS 上限生效：改成 1 时第二行一张都不数（变异检验的靶点）。"""
+    original = chip_synth.MAX_SCAN_ROWS
+    assert original == 2
+    action = chip_synth.ChipSynthAction()
+    session = SimpleNamespace(report={}, options={"threshold": [2, 1, 1, 1],
+                                                 "threshold_raw": "2/1/1/1"})
+    entry = {"skill": "连击", "scanned": 0, "locked_skipped": 0, "notes": [], "cards": []}
+    present = {(x, chip_synth.GRID_ROWS[row]) for row in (0, 1) for x in chip_synth.GRID_COLS}
+    restore = _patch_scan_primitives(open_ok=True, cells_move=9.9, present=present)
+    chip_synth.MAX_SCAN_ROWS = 1
+    try:
+        candidates = action._scan(SimpleNamespace(), session, "连击", entry)
+    finally:
+        chip_synth.MAX_SCAN_ROWS = original
+        restore()
+
+    assert len(candidates) == 3 and entry["scanned"] == 3
+    assert entry["scanned_rows"] == 1
+
+
+def test_run_stock_short_reports_skip_and_notifies():
+    """两行都不足 → _run 的 report 写 skipped/skip_reasons/select_reason，面板一条聚合 warn，
+    归档里补 result=skip 的 stage（P-147 通道）。"""
+    action = chip_synth.ChipSynthAction()
+    session = _RunSession()
+    _patch_process_fast(action)
+    found = _cards(2)
+
+    def fake_scan(_context, _session, _skill, entry):
+        entry["cards"] = list(found)
+        return list(found)
+
+    action._scan = fake_scan
+    context = SimpleNamespace(tasker=SimpleNamespace(running=True))
+    try:
+        with _temp_steps() as steps:
+            out = _capture_stdout(lambda: action._run(context, session))
+            rows = [row["stage"] for row in _skip_stage_rows(steps)]
+    finally:
+        _unpatch_process_fast(action)
+        del action._scan
+
+    entry = session.report["skill_runs"][0]
+    assert session.report["skipped"] is True
+    assert session.report["skip_reasons"] == ["stock_short"]
+    assert entry["select_reason"] == "insufficient_eligible"
+    assert entry["exit_reason"] == chip_synth.SKIP_STOCK_SHORT
+    assert entry["skipped"] is True
+    warn = [line for line in out.splitlines() if line.startswith("warn: ")]
+    assert len(warn) == 1 and "stock_short" in warn[0], out
+    assert rows == ["芯片合成·SKIP_stock_short"]
+
+
+def test_run_incomplete_reports_skip_when_detail_unknown():
+    action = chip_synth.ChipSynthAction()
+    session = _RunSession()
+    _patch_process_fast(action)
+
+    found = _cards(2)
+
+    def fake_scan(_context, _session, _skill, entry):
+        entry["unknown"] = 1
+        entry["scanned"] = 4
+        entry["cards"] = list(found)
+        return list(found)
+
+    action._scan = fake_scan
+    context = SimpleNamespace(tasker=SimpleNamespace(running=True))
+    try:
+        with _temp_steps():
+            out = _capture_stdout(lambda: action._run(context, session))
+    finally:
+        _unpatch_process_fast(action)
+        del action._scan
+
+    entry = session.report["skill_runs"][0]
+    assert entry["status"] == "incomplete"
+    assert entry["exit_reason"] == chip_synth.SKIP_INCOMPLETE
+    assert session.report["skipped"] is True
+    assert session.report["skip_reasons"] == ["incomplete"]
+    warn = [line for line in out.splitlines() if line.startswith("warn: ")]
+    assert len(warn) == 1 and "incomplete" in warn[0], out
+
+
+def test_no_main_skill_visible_in_report_log_and_notify():
+    """§24 三处可见：report.json 字段、agent 日志 warn、面板一行 notify（外加 skip stage）。"""
+    handler = _CaptureLog()
+    chip_synth.log.addHandler(handler)
+    try:
+        with _temp_steps() as steps:
+            out = _capture_stdout(lambda: _run_init_with_config(_skip_config()))
+            rows = [row["stage"] for row in _skip_stage_rows(steps)]
+    finally:
+        chip_synth.log.removeHandler(handler)
+    report = chip_synth._SESSION["synth"].report
+
+    assert report["status"] == "skip"
+    assert report["skip_reason"] == chip_synth.SKIP_NO_MAIN_SKILL
+    assert any("跳过（no_main_skill）" in line for line in handler.lines), handler.lines
+    warn = [line for line in out.splitlines() if line.startswith("warn: ")]
+    assert len(warn) == 1 and "no_main_skill" in warn[0], out
+    assert rows == ["芯片合成·SKIP_no_main_skill"]
 
 
 if __name__ == "__main__":

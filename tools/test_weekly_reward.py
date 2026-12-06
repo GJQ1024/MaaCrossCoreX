@@ -1,15 +1,19 @@
-"""周本·活动探索与挑战流程的结构锁定。
+"""周本死链「删除锁」（P-227，2026-11-26）。
 
-2026-11-09 旧链清理（A 方案，见 `docs/问题登记.md` P-079）后：
-- 碎星虚影本周报酬改由独立任务 `碎星虚影.json`（StarShadow 记忆门禁）负责；
-- `周本.json` 里旧的「点卡片领奖 → 奖励领取页 → 点外边缘 → 左滑找回 → 读取报酬」整套
-  11 个节点已删除（领奖 UI 已变成点卡片直接弹「获得物品」，中间页不存在）；
-- `活动探索.next` 只保留 `周本_领完即结束`，即领完/无奖励直接收尾；
-- `interface.json` 的 `周本_领奖后处理` 选项随链一起移除。
-- 2026-11-11 补回周常领取：`活动探索.next` 改为「进页弹窗 / 碎星虚影卡片 / 领完即结束」三路，
-  成功证据只认「获得物品」弹窗（P-079/P-084 实测），点卡片不算成功。
+背景：任务「周本」（entry `周本_记忆门禁`）的 BOSS 挑战链自 2026-11 起失联（台账 P-151）。
+先前只做「隐藏」——`assets/interface.json` 的任务「周本」带 `"resource": ["隐藏"]`（提交 3ce0025），
+壳里 `IsTaskSupportedByResource` 恒 false，节点与选项其实都还在。
+2026-11-26 决定**物理删除**（P-227）：把死链从仓库里真删掉，而不是继续留在资源里。
 
-本测试锁定：新结构、旧节点彻底消失、挑战链本体未被误伤、以及全仓引用可解析。
+本测试锁定「删干净 + 没误伤」：
+- `周本.json` 整文件（52 节点）与其四副本全部消失；
+- `interface.json` 无任务「周本」、无 option「周本关卡选择」、`本次强制执行` 不再覆盖 `周本_记忆门禁`；
+- `界面导航.json` 无周本选择页相关三节点，但活动探索选择页三节点仍在；
+- `nav_graph.json` / `page_graph.json` 无周本页面，且无悬空节点/边；
+- 全仓 pipeline 再无 `周本_*` / `活动探索_*` 节点名；
+- 未误伤：`碎星虚影领奖`（entry `碎星虚影_记忆门禁`）保留，全仓 pipeline 引用仍可解析。
+
+刻意保留（不在本次范围，理由见各测试注释）：option `周本_挑战次数`、`agent/weekly_run_counter.py`。
 """
 import json
 import re
@@ -17,25 +21,32 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PIPELINE_DIR = ROOT / "assets" / "resource" / "pipeline"
-WEEKLY = PIPELINE_DIR / "base" / "周本.json"
+BASE = PIPELINE_DIR / "base"
 
-# 实测：600/600 的框（1280 基准），仍由 `活动探索_已存在` 覆盖
-MEASURED_BOX = (578, 219, 110, 32)
-REWARD_ROI = [20, 185, 1240, 100]
+# 删除前：assets 里这份 + install / dist/A / dist/B 三副本
+WEEKLY_PATHS = [
+    ROOT / "assets" / "resource" / "pipeline" / "base" / "周本.json",
+    ROOT / "install" / "resource" / "pipeline" / "base" / "周本.json",
+    ROOT / "dist" / "A" / "resource" / "pipeline" / "base" / "周本.json",
+    ROOT / "dist" / "B" / "resource" / "pipeline" / "base" / "周本.json",
+]
 
-# 2026-11-09 A 方案删掉的 11 个节点
-LEGACY_NODES = [
-    "活动探索_碎星虚影",
-    "周本_碎星虚影_应有位置",
-    "周本_碎星虚影_分派",
-    "周本_点击碎星虚影_领奖",
-    "周本_奖励领取页_点外边缘",
-    "周本_领奖后_判定",
-    "周本_碎星虚影_原位置仍在",
-    "周本_左滑找碎星虚影",
-    "周本_碎星虚影_滑动后已找到",
-    "周本_读取报酬",
-    "周本_读不到报酬也去点碎星虚影",
+REMOVED_NAV_NODES = [
+    "导航到_周本选择页",
+    "导航边_活动探索到周本选择",
+    "导航识别_周本选择页",
+]
+KEPT_NAV_NODES = [
+    "导航到_活动探索选择页",
+    "导航识别_活动探索选择页",
+    "导航边_出击到活动探索",
+]
+REMOVED_NAV_PAGES = ["weekly_boss", "weekly_stage", "weekly_reward"]
+MEMORY_GATE_OVERRIDES = [
+    "领奖_记忆门禁",
+    "碎星虚影_记忆门禁",
+    "末日战线_记忆门禁",
+    "阀限禁区_记忆门禁",
 ]
 
 
@@ -44,110 +55,113 @@ def _load(path):
         return json.load(f)
 
 
-def _next(node):
-    value = node.get("next")
-    return value if isinstance(value, list) else ([value] if value else [])
+def test_weekly_pipeline_file_removed_everywhere():
+    """周本.json 整文件删除，四副本同步删除（52/52 节点均为死链，无跨任务入边）。"""
+    alive = [p for p in WEEKLY_PATHS if p.exists()]
+    assert not alive, "周本.json 仍存在：" + "; ".join(str(p) for p in alive)
 
 
-def test_reward_option_removed_from_task():
-    """「领奖后」下拉随旧链一起删除，周本任务只剩关卡选择与强制执行。"""
+def test_interface_task_option_and_override_removed():
+    """任务「周本」、option「周本关卡选择」、override 键「周本_记忆门禁」全部删除。"""
     interface = _load(ROOT / "assets" / "interface.json")
-    assert "周本_领奖后处理" not in interface["option"], "旧选项定义没删干净"
-    task = next(t for t in interface["task"] if t["name"] == "周本")
-    assert task["option"] == ["周本关卡选择", "本次强制执行"], task["option"]
+    names = [t["name"] for t in interface["task"]]
+    assert "周本" not in names, "任务「周本」未删"
+    assert "周本关卡选择" not in interface["option"], "option「周本关卡选择」未删"
+
+    override = interface["option"]["本次强制执行"]["cases"][0]["pipeline_override"]
+    assert "周本_记忆门禁" not in override, "本次强制执行仍覆盖已删节点 周本_记忆门禁"
+    for kept in MEMORY_GATE_OVERRIDES:
+        assert kept in override, f"误删其它任务的记忆门禁覆盖：{kept}"
+
+    # 未误伤：碎星虚影领奖是另一个任务，必须还在
+    starshadow = next((t for t in interface["task"] if t["name"] == "碎星虚影领奖"), None)
+    assert starshadow is not None, "误删任务「碎星虚影领奖」"
+    assert starshadow["entry"] == "碎星虚影_记忆门禁"
 
 
-def test_activity_explore_claims_weekly_reward_first():
-    """进入活动探索页先领周常（有可领才点），再走「领完即结束」。"""
-    weekly = _load(WEEKLY)
-    assert _next(weekly["活动探索"]) == [
-        "周本_周常奖励_进页弹窗",
-        "周本_周常奖励_卡片",
-        "周本_领完即结束",
-    ], _next(weekly["活动探索"])
-    assert _next(weekly["周本_领完即结束"]) == ["周本_记忆完成"]
-    # 「点了」不算成功：唯一成功证据是「获得物品」弹窗
-    for name in ("周本_周常奖励_进页弹窗", "周本_周常奖励_获得物品"):
-        assert weekly[name]["recognition"]["param"]["expected"] == ["获得物品"], name
-        assert _next(weekly[name]) == ["周本_领完即结束"], name
-    # 点卡片后必须再判状态，不能直接当成功
-    assert _next(weekly["周本_周常奖励_卡片"]) == [
-        "周本_周常奖励_获得物品",
-        "周本_周常奖励_进入挑战页",
-        "周本_领完即结束",
-    ], _next(weekly["周本_周常奖励_卡片"])
+def test_weekly_option_count_removed_after_p187():
+    """option「周本_挑战次数」已在 P-187 清理中移除，且不再有任何任务引用。"""
+    interface = _load(ROOT / "assets" / "interface.json")
+    assert "周本_挑战次数" not in interface["option"], "option「周本_挑战次数」应已在 P-187 中删除"
+    users = [t["name"] for t in interface["task"] if "周本_挑战次数" in (t.get("option") or [])]
+    assert users == [], f"「周本_挑战次数」不应再有任务引用，实际：{users}"
 
 
-def test_legacy_claim_chain_removed():
-    """旧领奖链 11 个节点必须全部消失，且没有任何节点还指向它们。"""
-    weekly = _load(WEEKLY)
-    for name in LEGACY_NODES:
-        assert name not in weekly, f"旧节点未删除：{name}"
+def test_navigation_weekly_nodes_removed_activity_kept():
+    """界面导航.json：周本选择页三节点删除，活动探索选择页三节点保留。"""
+    nav = _load(BASE / "界面导航.json")
+    for name in REMOVED_NAV_NODES:
+        assert name not in nav, f"导航节点未删：{name}"
+    for name in KEPT_NAV_NODES:
+        assert name in nav, f"误删仍在用的导航节点：{name}"
+    leaked = [k for k in nav if "周本" in k]
+    assert not leaked, "界面导航.json 仍残留周本节点：" + ", ".join(leaked)
 
-    dangling = []
-    for key, node in weekly.items():
-        if not isinstance(node, dict):
+
+def test_nav_graph_weekly_pages_removed_and_no_dangling():
+    """nav_graph.json：三个周本页删除，活动探索选择页改归「活动」组，且无悬空边。"""
+    graph = _load(ROOT / "assets" / "navigation" / "nav_graph.json")
+    for page in REMOVED_NAV_PAGES:
+        assert page not in graph["nodes"], f"nav_graph 仍有周本页节点：{page}"
+    assert "weekly_select" in graph["nodes"], "误删仍在用的 weekly_select（活动探索选择页）"
+    assert graph["nodes"]["weekly_select"]["group"] == "活动", graph["nodes"]["weekly_select"]["group"]
+
+    dangling = [
+        e.get("id")
+        for e in graph["edges"]
+        if e.get("from") not in graph["nodes"] or e.get("to") not in graph["nodes"]
+    ]
+    assert not dangling, "nav_graph 悬空边：" + ", ".join(map(str, dangling))
+
+    bad_entry = []
+    for key, node in graph["nodes"].items():
+        frm = (node.get("entry") or {}).get("from")
+        if frm and frm not in graph["nodes"] and frm not in ("any", "*", ""):
+            bad_entry.append(f"{key}<-{frm}")
+    assert not bad_entry, "nav_graph entry.from 指向不存在的节点：" + ", ".join(bad_entry)
+
+
+def test_page_graph_weekly_selection_removed():
+    """page_graph.json：weekly_selection 页与边删除，两处 task_refs 不再列 周本.json。"""
+    pages = _load(ROOT / "assets" / "navigation" / "page_graph.json")
+    assert "weekly_selection" not in pages["pipeline_entries"], "pipeline_entries 仍登记 weekly_selection"
+    assert "weekly_selection" not in pages["pages"], "pages 仍登记 weekly_selection"
+    weekly_edges = [
+        e for e in pages["edges"]
+        if e.get("from") == "weekly_selection" or e.get("to") == "weekly_selection"
+    ]
+    assert not weekly_edges, "page_graph 仍有 weekly_selection 边：" + json.dumps(weekly_edges, ensure_ascii=False)
+    assert "周本" not in json.dumps([pages["pages"], pages["pipeline_entries"]], ensure_ascii=False)
+    assert "周本.json" not in json.dumps(pages, ensure_ascii=False)
+
+
+def test_no_weekly_or_activity_explore_nodes_left():
+    """全仓 pipeline 不再有任何 周本_* / 活动探索_* 节点名；碎星虚影链路不受影响。"""
+    leftovers = []
+    for path in PIPELINE_DIR.rglob("*.json"):
+        data = _load(path)
+        if not isinstance(data, dict):
             continue
-        for field in ("next", "on_error"):
-            value = node.get(field)
-            value = value if isinstance(value, list) else ([value] if value else [])
-            for target in value:
-                if not isinstance(target, str):
-                    continue
-                target = re.sub(r"^\[(JumpBack|Anchor)\]", "", target)
-                if target in LEGACY_NODES:
-                    dangling.append(f"{key}.{field} -> {target}")
-    assert not dangling, "仍指向已删节点：" + "; ".join(dangling)
+        for key in data:
+            if key.startswith("周本") or key.startswith("活动探索_"):
+                leftovers.append(f"{path.relative_to(ROOT).as_posix()}::{key}")
+    assert not leftovers, "仍有周本/活动探索节点：" + "; ".join(leftovers[:10])
+
+    starshadow = _load(BASE / "碎星虚影.json")
+    assert "碎星虚影_记忆门禁" in starshadow, "误伤 碎星虚影.json：记忆门禁节点不见了"
 
 
-def test_weekly_challenge_structure_intact():
-    """周本挑战链本体（次数计数、两关分派、BOSS 页）不因清理改动。"""
-    interface = _load(ROOT / "assets" / "interface.json")
-    weekly = _load(WEEKLY)
-
-    count = interface["option"]["周本_挑战次数"]
-    assert count["default_case"] == "1"
-    assert [case["name"] for case in count["cases"]] == [str(n) for n in range(1, 11)]
-
-    assert _next(weekly["周本"]) == ["周本_次数初始化"]
-    assert weekly["周本_次数初始化"]["custom_action"] == "weekly_run_count"
-    assert weekly["周本_次数已达"]["custom_recognition"] == "weekly_run_reached"
-
-    for stage, return_node, battle_node in (
-        (0, "周本_挑战完成_阿瑞斯", "活动探索_虚影阿瑞斯"),
-        (1, "周本_挑战完成_宙斯", "活动探索_第五关"),
-    ):
-        overrides = interface["option"]["周本关卡选择"]["cases"][stage]["pipeline_override"]
-        assert return_node in _next(overrides["活动探索_战斗结束3"])
-        assert _next(weekly[return_node]) == ["周本_次数分派"]
-        assert weekly[return_node]["custom_action_param"]["operation"] == "complete"
-        branch = overrides.get("周本_次数分派", weekly["周本_次数分派"])
-        assert _next(branch) == ["周本_次数已达", battle_node]
-
-    boss = weekly["周本_BOSS选择页_已进入"]
-    assert boss["action"] == "DoNothing"
-    assert "尼克罗虚影" in boss["expected"]
-    assert _next(boss) == ["活动探索_戈里刻虚影", "周本_BOSS选择页_找戈里刻"]
-    golike = weekly["活动探索_戈里刻虚影"]
-    assert golike["recognition"]["param"]["expected"] == ["戈里刻虚影"]
-    assert "target" not in golike["action"], "必须点击 OCR 识别出的文字框"
-
-
-def test_reward_box_roi_covers_measured_position():
-    """报酬框 ROI（活动探索页顶部带）必须仍盖住实测的 600/600 框。"""
-    weekly = _load(WEEKLY)
-    node = weekly["活动探索_已存在"]
-    param = node["recognition"]["param"] if isinstance(node["recognition"], dict) else node
-    x, y, w, h = MEASURED_BOX
-    roi = param["roi"]
-    assert roi[0] <= x and roi[0] + roi[2] >= x + w, f"横向没盖住报酬框：{roi}"
-    assert roi[1] <= y and roi[1] + roi[3] >= y + h, f"纵向没盖住报酬框：{roi}"
-    assert "600/600" in param["expected"], param["expected"]
-    assert roi == REWARD_ROI
+def test_weekly_counter_agent_retained_on_purpose():
+    """agent/weekly_run_counter.py 暂留：删 周本.json 后已无调用方，但属 agent 注册面，留给 P-187 一起清。"""
+    agent = ROOT / "agent" / "weekly_run_counter.py"
+    assert agent.exists(), "agent/weekly_run_counter.py 被误删"
+    main = (ROOT / "agent" / "main.py").read_text(encoding="utf-8-sig")
+    assert 'custom_action("weekly_run_count")' in main, "main.py 不再注册 weekly_run_count（与保留决定不符）"
+    assert 'custom_recognition("weekly_run_reached")' in main, "main.py 不再注册 weekly_run_reached（与保留决定不符）"
 
 
 def test_all_pipeline_references_resolve():
-    """全仓管道里所有 next/on_error 目标都必须能解析到已定义节点。"""
+    """全仓管道里所有 next/on_error 目标都必须能解析到已定义节点（防删链留悬空）。"""
     names = set()
     files = []
     for path in PIPELINE_DIR.rglob("*.json"):
@@ -180,7 +194,7 @@ def test():
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_") and callable(value)]
     for case in tests:
         case()
-    print(f"WEEKLY_REWARD_OK ({len(tests)} tests)")
+    print(f"WEEKLY_DELETE_OK ({len(tests)} tests)")
 
 
 if __name__ == "__main__":

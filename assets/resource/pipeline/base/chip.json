@@ -10,7 +10,7 @@
 
   "芯片_寻路": { "next": ["芯片_寻路已到", "芯片_主界面进仓库", "芯片_仓库进芯片", "芯片_寻路点主页"], "$__mpe_code": { "position": { "x": 980, "y": 20 } } },
   "芯片_寻路已到": { "recognition": "Custom", "custom_recognition": "chip_state", "custom_recognition_param": { "expected": "page:chip" }, "action": "DoNothing", "next": "芯片_到页分派", "$__mpe_code": { "position": { "x": 1280, "y": -120 } } },
-  "芯片_主界面进仓库": { "recognition": "OCR", "expected": ["基地", "任务", "编队"], "roi": [493, 580, 773, 137], "threshold": 0.2, "action": "Click", "target_offset": [645, -560, 0, 0], "post_delay": 1500, "next": "芯片_寻路", "$__mpe_code": { "position": { "x": 1280, "y": 20 } } },
+  "芯片_主界面进仓库": { "recognition": "OCR", "expected": ["基地"], "roi": [493, 580, 773, 137], "threshold": 0.2, "action": "Click", "target_offset": [531, -647, 0, 0], "post_delay": 1500, "next": "芯片_寻路", "$__mpe_code": { "position": { "x": 1280, "y": 20 } } },
   "芯片_仓库进芯片": { "recognition": "Custom", "custom_recognition": "chip_state", "custom_recognition_param": { "expected": "page:warehouse" }, "action": "Click", "post_delay": 1200, "next": "芯片_寻路", "$__mpe_code": { "position": { "x": 1280, "y": 160 } } },
   "芯片_寻路点主页": { "recognition": "TemplateMatch", "template": ["StartUp/HomeButton.png", "StartUp/HomeButton1.png"], "roi": [180, 10, 100, 70], "action": "Click", "post_delay": 1800, "next": "芯片_寻路", "$__mpe_code": { "position": { "x": 1280, "y": 300 } } },
   "芯片_到页分派": { "next": ["芯片_开始清理", "芯片_开始筛选复位", "芯片_初始化筛选"], "$__mpe_code": { "position": { "x": 1580, "y": 0 } } },

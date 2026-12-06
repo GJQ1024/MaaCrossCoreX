@@ -250,12 +250,25 @@ class SwitchRun:
     def grab(self, label: str) -> tuple[np.ndarray, Path]:
         data = adb(self.serial, ["exec-out", "screencap", "-p"], binary=True)
         image = Image.open(io.BytesIO(data))
-        if image.size != (TARGET_W, TARGET_H):
-            raise RuntimeError(f"截图尺寸 {image.size}，期望 1280x720")
+        raw_size = image.size
+        # 判据由「帧必须恰为 1280x720」改成「归一后是不是 1280x720 基准画布」
+        # （device_judge.size_verdict，与 pretask / 壳同一实现）。非 16:9 仍然拒绝。
+        size_ok, size_reason = device_judge.size_verdict(*raw_size)
+        if not size_ok:
+            raise RuntimeError(size_reason)
         rgb = image.convert("RGB")
+        # 归一后坐标系：下面所有 roi / 模板都按 1280x720 基准写，所以非基准帧先缩到基准
+        # （LANCZOS 只用缩小；落盘帧也是归一后的，方便与模板图逐像素对照）。
+        if raw_size != (TARGET_W, TARGET_H):
+            rgb = rgb.resize((TARGET_W, TARGET_H), Image.LANCZOS)
         path = self.out_dir / f"{self.seq:02d}_{label}.png"
         self.seq += 1
-        path.write_bytes(data)
+        if raw_size == (TARGET_W, TARGET_H):
+            path.write_bytes(data)
+        else:
+            buf = io.BytesIO()
+            rgb.save(buf, format="PNG")
+            path.write_bytes(buf.getvalue())
         self.last_frame = path
         return np.asarray(rgb)[:, :, ::-1].copy(), path
 

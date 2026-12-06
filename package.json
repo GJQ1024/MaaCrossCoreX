@@ -1,7 +1,4 @@
 {
-  "name": "maacrosscorex",
-  "version": "1.0.5",
-  "private": true,
   "devDependencies": {
     "@nekosu/maa-tools": "1.0.23",
     "@types/node": "^25.5.2",

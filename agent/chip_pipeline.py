@@ -10,6 +10,7 @@ import os
 from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
 
+import diag
 from chip_plan_service import load_filter_plan
 from chip_filter_flow import (
     CHIP_COLUMNS,
@@ -22,6 +23,8 @@ from chip_filter_flow import (
     SELL_DIALOG_ROI,
     WAREHOUSE_ROI,
     ChipFilterFlow,
+    scope_is_active,
+    scope_passes,
 )
 from stop_guard import ActionStopped, ensure_running
 from viewport import scale_roi
@@ -69,6 +72,47 @@ def _set_next_phase():
         _SESSION["phase"] = "done"
 
 
+def _pass_label(scope_pass):
+    if not any(scope_pass.get(key) for key in ("quality", "skill", "level")):
+        return "（不设筛选，按容量读全部）"
+    return "（品质=%s 主技能=%s 等级=%s）" % (
+        scope_pass.get("quality") or "全部",
+        scope_pass.get("skill") or "全部",
+        scope_pass.get("level") or "全部",
+    )
+
+
+def _advance_scope_pass(context, engine):
+    """一组筛选读完：回到库存顶部、设下一组筛选，或收工。"""
+    passes = _SESSION.get("passes") or []
+    index = _SESSION.get("pass_index", 0) + 1
+    while index < len(passes):
+        current = passes[index]
+        if not engine._reset_inventory_top(context):
+            log.error("切换筛选范围前回不到芯片库存顶部，停止以避免漏读")
+            _SESSION["summary"]["page_failed"] += 1
+            _SESSION["status"] = "filter_failed"
+            return
+        if not engine._apply_scope(
+            context, current["quality"], current["skill"], current["level"]
+        ):
+            log.error("下一组筛选范围没能设到仓库页，停止（已读到的结果保留）")
+            _SESSION["summary"]["page_failed"] += 1
+            _SESSION["status"] = "filter_failed"
+            return
+        _SESSION.update({
+            "pass_index": index,
+            "pass": current,
+            "row": 0,
+            "tail_mode": False,
+            "slots": engine._row_slots(1, len(CHIP_COLUMNS), CHIP_ROWS[0]),
+            "status": "filter_process",
+        })
+        log.info("筛选范围切到第 %d/%d 组%s", index + 1, len(passes), _pass_label(current))
+        return
+    _SESSION["status"] = "filter_done"
+
+
 class ChipPipelineAction(CustomAction):
     """Perform one bounded chip operation selected by ``custom_action_param``."""
 
@@ -91,9 +135,19 @@ class ChipPipelineAction(CustomAction):
                     "Pipeline读取芯片任务选项：清理=%s，按方案筛选=%s",
                     _SESSION["options"]["cleanup"], _SESSION["options"]["filter"],
                 )
+                # P-105：以前 ChipDetailReadTask 在极短时间判成功却零输出，面板/日志都看不出
+                # 它到底做了什么选择。init/finish 各打一条 stage，至少留下「读到的选项」与
+                # 「实际处理了多少张」两个事实。
+                diag.stage(
+                    "芯片整理",
+                    "phase=init 清理=%s 按方案筛选=%s 下一步=%s"
+                    % (_SESSION["options"]["cleanup"], _SESSION["options"]["filter"],
+                       _SESSION.get("phase")),
+                )
                 return True
 
             if operation == "init_capacity_cleanup":
+                diag.stage("芯片整理", "phase=init_capacity_cleanup 每日探索仓满容错，强制执行四星及以下清理")
                 engine = ChipFilterFlow()
                 _SESSION.clear()
                 _SESSION.update({
@@ -137,13 +191,30 @@ class ChipPipelineAction(CustomAction):
                     return False
                 plan = load_filter_plan()
                 dry_run = os.environ.get("LAA_CHIP_FILTER_DRY_RUN") == "1"
-                scan_capacity = capacity
-                if os.environ.get("LAA_CHIP_FILTER_SCAN_LIMIT"):
-                    scan_capacity = max(
-                        0, min(capacity, int(os.environ["LAA_CHIP_FILTER_SCAN_LIMIT"]))
-                    )
-                total_rows = (scan_capacity + len(CHIP_COLUMNS) - 1) // len(CHIP_COLUMNS)
-                count = min(len(CHIP_COLUMNS), scan_capacity)
+                scope = (_SESSION.get("options") or {}).get("scope") or {}
+                passes = scope_passes(scope)
+                presence = scope_is_active(scope)
+                first_pass = passes[0]
+                if not engine._apply_scope(
+                    context, first_pass["quality"], first_pass["skill"], first_pass["level"]
+                ):
+                    log.error("筛选范围没能设到仓库页，本轮不读取任何芯片")
+                    _SESSION["status"] = "filter_failed"
+                    return False
+                if presence:
+                    # 设了筛选范围后列表长度与容量无关，只能按「详情能不能点开」
+                    # 判断读到哪，所以不再按容量算排数。
+                    scan_capacity = None
+                    total_rows = None
+                    count = len(CHIP_COLUMNS)
+                else:
+                    scan_capacity = capacity
+                    if os.environ.get("LAA_CHIP_FILTER_SCAN_LIMIT"):
+                        scan_capacity = max(
+                            0, min(capacity, int(os.environ["LAA_CHIP_FILTER_SCAN_LIMIT"]))
+                        )
+                    total_rows = (scan_capacity + len(CHIP_COLUMNS) - 1) // len(CHIP_COLUMNS)
+                    count = min(len(CHIP_COLUMNS), scan_capacity)
                 _SESSION.update({
                     "capacity": capacity,
                     "scan_capacity": scan_capacity,
@@ -155,12 +226,22 @@ class ChipPipelineAction(CustomAction):
                     "row": 0,
                     "slots": engine._row_slots(1, count, CHIP_ROWS[0]),
                     "tail_mode": False,
-                    "status": "filter_process" if scan_capacity else "filter_done",
+                    "presence": presence,
+                    "passes": passes,
+                    "pass_index": 0,
+                    "pass": first_pass,
+                    "status": "filter_process" if (presence or scan_capacity) else "filter_done",
                 })
-                log.info(
-                    "Pipeline初始化芯片筛选：容量=%d，处理=%d，共%d排",
-                    capacity, scan_capacity, total_rows,
-                )
+                if presence:
+                    log.info(
+                        "Pipeline初始化芯片筛选：容量=%d，按筛选范围读（共%d组），第1组%s",
+                        capacity, len(passes), _pass_label(first_pass),
+                    )
+                else:
+                    log.info(
+                        "Pipeline初始化芯片筛选：容量=%d，处理=%d，共%d排",
+                        capacity, scan_capacity, total_rows,
+                    )
                 return True
 
             if operation == "process_slot":
@@ -169,10 +250,19 @@ class ChipPipelineAction(CustomAction):
                     log.error("Pipeline请求处理芯片时没有待处理栏位")
                     return False
                 slot = slots.pop(0)
-                engine._process_slot(
+                outcome = engine._process_slot(
                     context, slot, _SESSION["plan"], _SESSION["results"],
                     _SESSION["summary"], _SESSION["dry_run"],
+                    presence=bool(_SESSION.get("presence")),
                 )
+                if _SESSION.get("presence"):
+                    if outcome != "ok":
+                        _advance_scope_pass(context, engine)
+                    elif slots:
+                        _SESSION["status"] = "filter_process"
+                    else:
+                        _SESSION["status"] = "filter_scroll"
+                    return True
                 if slots:
                     _SESSION["status"] = "filter_process"
                 elif _SESSION.get("tail_mode") or _SESSION["row"] >= _SESSION["total_rows"] - 1:
@@ -187,9 +277,17 @@ class ChipPipelineAction(CustomAction):
                     row += 1
                     _SESSION["row"] = row
                     start = row * len(CHIP_COLUMNS) + 1
-                    count = min(len(CHIP_COLUMNS), _SESSION["scan_capacity"] - start + 1)
+                    if _SESSION.get("presence"):
+                        count = len(CHIP_COLUMNS)
+                    else:
+                        count = min(len(CHIP_COLUMNS), _SESSION["scan_capacity"] - start + 1)
                     _SESSION["slots"] = engine._row_slots(start, count, CHIP_ROWS[0])
                     _SESSION["status"] = "filter_process"
+                    return True
+
+                if _SESSION.get("presence"):
+                    log.info("上一排已满且滑不动，本组筛选结果已读完")
+                    _advance_scope_pass(context, engine)
                     return True
 
                 remaining_rows = _SESSION["total_rows"] - row - 1
@@ -216,31 +314,71 @@ class ChipPipelineAction(CustomAction):
                 summary = _SESSION["summary"]
                 capacity = _SESSION["capacity"]
                 scan_capacity = _SESSION["scan_capacity"]
+                presence = bool(_SESSION.get("presence"))
+                passes = _SESSION.get("passes") or []
                 on_chip_page = engine._is_chip_selection_page(context, engine._shot(context))
                 engine._save_results(_SESSION["results"], capacity, summary)
-                completed = (
-                    summary["attempted"] == scan_capacity
-                    and on_chip_page
-                    and all(summary[key] == 0 for key in (
-                        "failed", "lock_state_failed", "unlock_guard_failed",
-                        "verify_failed", "page_failed",
-                    ))
-                )
+                clean = all(summary[key] == 0 for key in (
+                    "failed", "lock_state_failed", "unlock_guard_failed",
+                    "verify_failed", "page_failed",
+                ))
+                if presence:
+                    # 设了筛选后长度未知，判据是「点开的都读到了」而不是「读满容量」。
+                    plan_label = "筛选结果全部"
+                    completed = (
+                        on_chip_page
+                        and summary["attempted"] == summary["read"]
+                        and clean
+                    )
+                else:
+                    plan_label = scan_capacity
+                    completed = (
+                        summary["attempted"] == scan_capacity
+                        and on_chip_page
+                        and clean
+                    )
                 log.info(
-                    "Pipeline芯片筛选结束检查：计划=%d，处理=%d，读取=%d，"
+                    "Pipeline芯片筛选结束检查：计划=%s，处理=%d，读取=%d，"
                     "上锁=%d，解锁=%d，无需变更=%d，仍在芯片页=%s，完成=%s",
-                    scan_capacity, summary["attempted"], summary["read"],
+                    plan_label, summary["attempted"], summary["read"],
                     summary["locked"], summary["unlocked"], summary["unchanged"],
                     on_chip_page, completed,
                 )
+                if presence and summary["read"] == 0:
+                    log.warning("筛选范围下没读到任何芯片（筛选可能没有匹配项）")
+                diag.judge(
+                    "芯片整理·结束检查", "计划全部处理且无异常",
+                    "计划=%s 处理=%d 读取=%d 仍在芯片页=%s 筛选组=%d 异常(失败/锁定/守卫/复核/翻页)=%s"
+                    % (plan_label, summary["attempted"], summary["read"], on_chip_page,
+                       len(passes),
+                       [summary[key] for key in (
+                           "failed", "lock_state_failed", "unlock_guard_failed",
+                           "verify_failed", "page_failed")]),
+                    ok=completed,
+                )
                 if not completed:
+                    diag.fail(
+                        "芯片整理·结束检查",
+                        actual="计划=%s 处理=%d 读取=%d 仍在芯片页=%s"
+                               % (plan_label, summary["attempted"], summary["read"],
+                                  on_chip_page),
+                        expect="计划全部处理、无失败/锁定/守卫/复核/翻页异常",
+                    )
                     return False
                 _SESSION["filter_done"] = True
                 _set_next_phase()
                 return True
 
             if operation == "finish":
-                log.info("芯片筛选-仓库Pipeline全部完成")
+                summary = _SESSION.get("summary") or _new_summary()
+                log.info("芯片整理Pipeline全部完成")
+                diag.done(
+                    "芯片整理",
+                    "完成 处理=%d 读取=%d 上锁=%d 解锁=%d 无需变更=%d 计划=%d 失败=%d"
+                    % (summary["attempted"], summary["read"], summary["locked"],
+                       summary["unlocked"], summary["unchanged"], summary["planned"],
+                       summary["failed"]),
+                )
                 return True
 
             log.error("未知芯片原子操作：%s", operation)

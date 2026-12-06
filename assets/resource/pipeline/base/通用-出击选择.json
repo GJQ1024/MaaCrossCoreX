@@ -137,7 +137,12 @@
     },
     "每日探索_芯片卡片识别": {
         "recognition": "OCR",
-        "roi": [790, 90, 350, 535],
+        "roi": [
+            790,
+            90,
+            350,
+            535
+        ],
         "pre_wait_freezes": {
             "time": 500,
             "threshold": 0.95
@@ -150,9 +155,19 @@
         "recognition": "DirectHit",
         "action": "Swipe",
         "begin": "每日探索_芯片卡片识别",
-        "begin_offset": [0, 0, 0, 0],
+        "begin_offset": [
+            0,
+            0,
+            0,
+            0
+        ],
         "end": "每日探索_芯片卡片识别",
-        "end_offset": [0, 380, 0, 0],
+        "end_offset": [
+            0,
+            380,
+            0,
+            0
+        ],
         "duration": 600,
         "post_delay": 800,
         "next": [
@@ -163,7 +178,12 @@
     },
     "每日探索_芯片关卡查找": {
         "recognition": "OCR",
-        "roi": [790, 90, 350, 535],
+        "roi": [
+            790,
+            90,
+            350,
+            535
+        ],
         "action": "Click",
         "pre_wait_freezes": {
             "time": 500,
@@ -178,9 +198,19 @@
         "recognition": "DirectHit",
         "action": "Swipe",
         "begin": "每日探索_芯片卡片识别",
-        "begin_offset": [0, 0, 0, 0],
+        "begin_offset": [
+            0,
+            0,
+            0,
+            0
+        ],
         "end": "每日探索_芯片卡片识别",
-        "end_offset": [0, -305, 0, 0],
+        "end_offset": [
+            0,
+            -305,
+            0,
+            0
+        ],
         "duration": 600,
         "post_delay": 700,
         "next": [
@@ -208,5 +238,49 @@
             "每日探索_第几层"
         ],
         "timeout": 30000
+    },
+    "每日探索_第几层_下滑": {
+        "recognition": "OCR",
+        "roi": [
+            919,
+            214,
+            333,
+            438
+        ],
+        "expected": "第1层",
+        "max_hit": 3,
+        "action": "Swipe",
+        "begin": true,
+        "begin_offset": [-80, 220, 0, 0],
+        "end": true,
+        "end_offset": [-80, 0, 0, 0],
+        "duration": 600,
+        "post_delay": 800,
+        "next": [
+            "每日探索_第几层",
+            "每日探索_第几层_下滑"
+        ]
+    },
+    "每日探索_第几层_上滑": {
+        "recognition": "OCR",
+        "roi": [
+            919,
+            214,
+            333,
+            438
+        ],
+        "expected": "第7层",
+        "max_hit": 3,
+        "action": "Swipe",
+        "begin": true,
+        "begin_offset": [-80, -220, 0, 0],
+        "end": true,
+        "end_offset": [-80, 0, 0, 0],
+        "duration": 600,
+        "post_delay": 800,
+        "next": [
+            "每日探索_第几层",
+            "每日探索_第几层_上滑"
+        ]
     }
 }

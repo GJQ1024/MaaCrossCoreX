@@ -8,6 +8,7 @@
 
 from pathlib import Path
 from types import SimpleNamespace
+import ast
 import json
 import logging
 import shutil
@@ -22,11 +23,120 @@ import daily_stamina_pipeline as pipeline  # noqa: E402
 from daily_stamina import plan_consume_all  # noqa: E402
 
 
+def test_stale_planned_count_is_clamped_to_live_dialog_stamina():
+    assert pipeline._fit_sweep_target(10, 72, 35) == 2
+    assert pipeline._fit_sweep_target(2, 72, 35) == 2
+    assert pipeline._fit_sweep_target(10, 30, 35) == 0
+
+
+def test_real_click_posts_the_click_instead_of_only_checking_the_stop_flag():
+    """P-125 回归：_click 必须真的 post_click，不能退化成只剩 ensure_running。
+
+    本用例**不打桩 pipeline._click**（上一轮的坑就是所有用例都把它替换成录点函数，
+    真实实现一次都没跑）；这里直接调真实函数，只把 ensure_running 换成计数替身。
+    """
+    posted = []
+
+    class Controller:
+        def post_click(self, x, y):
+            posted.append((x, y))
+            return SimpleNamespace(wait=lambda: None)
+
+    context = SimpleNamespace(tasker=SimpleNamespace(controller=Controller()))
+    guarded = []
+    original_guard = pipeline.ensure_running
+    try:
+        pipeline.ensure_running = lambda _context: guarded.append(1)
+        pipeline._click(context, 100, 200)
+        # 坐标统一 int()：与本仓其它 post_click 写法一致（infra_shift.py:89 等同形）
+        pipeline._click(context, 100.9, "200")
+    finally:
+        pipeline.ensure_running = original_guard
+
+    assert posted == [(100, 200), (100, 200)], posted
+    assert guarded == [1, 1], "每次点击前必须过一次 ensure_running"
+
+
+def test_real_swipe_posts_the_swipe_after_checking_the_stop_flag():
+    """真实 _swipe 测试（不打桩 pipeline._swipe）：校验 ensure_running 与 post_swipe(int...) 调用。"""
+    posted = []
+
+    class Controller:
+        def post_swipe(self, x1, y1, x2, y2, duration):
+            posted.append((x1, y1, x2, y2, duration))
+            return SimpleNamespace(wait=lambda: None)
+
+    context = SimpleNamespace(tasker=SimpleNamespace(controller=Controller()))
+    guarded = []
+    original_guard = pipeline.ensure_running
+    try:
+        pipeline.ensure_running = lambda _context: guarded.append(1)
+        pipeline._swipe(context, 500, 560, 285, 560)
+        pipeline._swipe(context, 500.9, "560", 285.1, "560", "700")
+    finally:
+        pipeline.ensure_running = original_guard
+
+    assert posted == [(500, 560, 285, 560, 650), (500, 560, 285, 560, 700)], posted
+    assert all(all(type(v) is int for v in item) for item in posted), posted
+    assert guarded == [1, 1], "每次滑动前必须过一次 ensure_running"
+
+
+def _dead_code_after_return(source):
+    """返回 [(所属函数名, 行号)]：同一代码块里 return/raise 之后还有语句。
+
+    只查「同一 block 内 return 后面还跟着语句」这一种形态 —— 上一版回归正是
+    点击语句被挤到 _fit_sweep_target 的 return 之后，普通测试看不到、import 也不报错。
+    """
+    tree = ast.parse(source)
+    findings = []
+    for node in ast.walk(tree):
+        for field in ("body", "orelse", "finalbody"):
+            block = getattr(node, field, None)
+            if not isinstance(block, list) or not block:
+                continue
+            if not isinstance(block[0], ast.stmt):
+                continue
+            for index, stmt in enumerate(block):
+                if isinstance(stmt, (ast.Return, ast.Raise)) and index + 1 < len(block):
+                    findings.append((getattr(node, "name", "<module>"), stmt.lineno))
+                    break
+    return findings
+
+
+def test_no_statement_survives_a_return_in_the_pipeline_source():
+    """静态防呆：agent/daily_stamina_pipeline.py 里不许有 return 之后的死代码。
+
+    同时断言这条检查对本次回归的形状确实会报红 —— 否则它就是个永远绿的摆设。
+    """
+    source = (ROOT / "agent" / "daily_stamina_pipeline.py").read_text(encoding="utf-8")
+    assert _dead_code_after_return(source) == []
+
+    buggy = (
+        "def _click(context, x, y):\n"
+        "    ensure_running(context)\n"
+        "\n"
+        "\n"
+        "def _fit_sweep_target(target, stamina, cost):\n"
+        "    if target < 1:\n"
+        "        return 0\n"
+        "    return min(target, stamina // cost)\n"
+        "    context.tasker.controller.post_click(int(x), int(y)).wait()\n"
+        "    ensure_running(context)\n"
+    )
+    assert [name for name, _line in _dead_code_after_return(buggy)] == ["_fit_sweep_target"]
+
+def test_noisy_stamina_ocr_uses_current_value():
+    assert pipeline._parse_stamina_ocr(["2724"]) == 72
+    assert pipeline._parse_stamina_ocr(["5HZ1240"]) == 51
+    assert pipeline._parse_stamina_ocr(["/3/240"]) == 3
+
+
 class Recorder:
-    """记录点击与动态改写的后继节点，替代真实任务上下文。"""
+    """记录点击、滑动与动态改写的后继节点，替代真实任务上下文。"""
 
     def __init__(self):
         self.clicks = []
+        self.swipes = []
         self.overrides = []
 
 
@@ -46,6 +156,10 @@ def _make_context(recorder):
         recorder.clicks.append((x, y))
         return SimpleNamespace(wait=lambda: None)
 
+    def post_swipe(x1, y1, x2, y2, duration):
+        recorder.swipes.append((x1, y1, x2, y2, duration))
+        return SimpleNamespace(wait=lambda: None)
+
     class ScreenshotRequest:
         def wait(self):
             return self
@@ -61,22 +175,55 @@ def _make_context(recorder):
         tasker=SimpleNamespace(
             controller=SimpleNamespace(
                 post_click=post_click,
+                post_swipe=post_swipe,
                 post_screencap=lambda: ScreenshotRequest(),
             )
         )
     )
 
 
-def _run(operation, session, ocr_values, param=None):
-    """跑一次动作，返回 (结果, 记录器, 动作跑完时的 _SESSION 快照)。"""
+_MISSING = object()
+
+
+def _fuel_script(fuel_cost):
+    """按帧顺序或固定值返回 _read_sweep_fuel_cost 的打桩消耗值。"""
+    if isinstance(fuel_cost, list):
+        items = list(fuel_cost)
+
+        def reader(_context, _image):
+            if not items:
+                return None
+            return items.pop(0) if len(items) > 1 else items[0]
+
+        return reader
+    return lambda _context, _image: fuel_cost
+
+
+def _run(operation, session, ocr_values, param=None, panel=(None, None), fuel_cost=None):
+    """跑一次动作，返回 (结果, 记录器, 动作跑完时的 _SESSION 快照)。
+
+    `panel` 是双行联合框兜底的返回值 (before, after)；默认读不到，
+    需要的用例显式传 (240, 0) 这类形状（见 _ocr_sweep_panel_fallback 的实机证据）。
+    `fuel_cost` 是右侧确认按钮「燃料 -X」兜底返回值（默认 None 读不到）。
+    """
     recorder = Recorder()
     original_ocr = pipeline._ocr_digits
     original_click = pipeline._click
+    original_swipe = getattr(pipeline, "_swipe", _MISSING)
+    original_panel = pipeline._ocr_sweep_panel_fallback
+    original_fuel = getattr(pipeline, "_read_sweep_fuel_cost", _MISSING)
     original_guard = pipeline.ensure_running
     original_sleep = pipeline.time.sleep
     try:
         pipeline.ensure_running = lambda _context: None
         pipeline._click = lambda _context, x, y: recorder.clicks.append((x, y))
+        pipeline._swipe = (
+            lambda _context, x1, y1, x2, y2, duration=650:
+            recorder.swipes.append((x1, y1, x2, y2, duration))
+        )
+        pipeline._ocr_sweep_panel_fallback = lambda _c, _i: tuple(panel)
+        if original_fuel is not _MISSING or fuel_cost is not None:
+            pipeline._read_sweep_fuel_cost = _fuel_script(fuel_cost)
         pipeline._ocr_digits = _ocr_script(list(ocr_values))
         # 离线测试不需要等待真实页面动画；保留重试次数，只跳过实际睡眠。
         pipeline.time.sleep = lambda _seconds: None
@@ -97,6 +244,17 @@ def _run(operation, session, ocr_values, param=None):
     finally:
         pipeline._ocr_digits = original_ocr
         pipeline._click = original_click
+        if original_swipe is _MISSING:
+            if hasattr(pipeline, "_swipe"):
+                delattr(pipeline, "_swipe")
+        else:
+            pipeline._swipe = original_swipe
+        pipeline._ocr_sweep_panel_fallback = original_panel
+        if original_fuel is _MISSING:
+            if hasattr(pipeline, "_read_sweep_fuel_cost"):
+                delattr(pipeline, "_read_sweep_fuel_cost")
+        else:
+            pipeline._read_sweep_fuel_cost = original_fuel
         pipeline.ensure_running = original_guard
         pipeline.time.sleep = original_sleep
         pipeline._SESSION.clear()
@@ -109,43 +267,50 @@ BASE = {"mode": "消耗完体力", "cost": 35, "final_stamina": 105, "use_potion
 
 
 def test_runs_are_stamina_divided_by_cost():
-    # 体力 105、单次 35 -> 3 次；弹窗沿用上次次数，先把减号按到最小，再补 2 下
+    # 体力 105、单次 35 -> 3 次。P-198：游戏打开弹窗就把次数设成可行最大，
+    # 这里只读「现在=105 / 扫荡后=0」反推，一下都不点、也不滑动。
     ok, recorder, session = _run(
         "set_sweep_count_by_stamina", dict(BASE, final_stamina=105), [105, 0]
     )
     assert ok is True
     assert session["sweep_runs"] == 3
-    assert recorder.clicks == (
-        [pipeline.SWEEP_MINUS_POINT] * pipeline.SWEEP_RESET_MINUS_CLICKS
-        + [pipeline.SWEEP_PLUS_POINT] * 2
-    )
+    assert recorder.clicks == []
+    assert recorder.swipes == []
 
 
 def test_target_at_ten_uses_the_dialog_maximum():
-    # 体力 350、单次 35 -> 算出来 10 次，弹窗上限也是 10：归位后按 9 下加号
+    # 体力 350、单次 35 -> 算出 10 次（BATCH_LIMIT 上限），弹窗默认也是 10：仍然零点击零滑动
     ok, recorder, session = _run(
         "set_sweep_count_by_stamina", dict(BASE, final_stamina=350), [350, 0]
     )
     assert ok is True
     assert session["sweep_runs"] == 10
-    assert recorder.clicks == (
-        [pipeline.SWEEP_MINUS_POINT] * pipeline.SWEEP_RESET_MINUS_CLICKS
-        + [pipeline.SWEEP_PLUS_POINT] * 9
-    )
+    assert recorder.clicks == []
+    assert recorder.swipes == []
 
 
-def test_count_correction_uses_the_required_click_sequence():
-    # 归位后补 2 下加号，复核发现扫荡后还是 70，再按 2 下减号……
-    # 这里直接验证「按差值校正」这段
+def test_dialog_default_count_is_kept_without_touching_the_keys():
+    # 弹窗只给了 1 次（现在=105、扫荡后=70），体力上限是 3 次。
+    # P-198：按需求不点增减键，按弹窗的读数扫 1 次，并把差异写进日志。
     ok, recorder, session = _run(
-        "set_sweep_count_by_stamina", dict(BASE, final_stamina=105), [105, 70, 0]
+        "set_sweep_count_by_stamina", dict(BASE, final_stamina=105), [105, 70]
     )
     assert ok is True
-    assert recorder.clicks == (
-        [pipeline.SWEEP_MINUS_POINT] * pipeline.SWEEP_RESET_MINUS_CLICKS
-        + [pipeline.SWEEP_PLUS_POINT] * 2
-        + [pipeline.SWEEP_MINUS_POINT] * 2
+    assert recorder.clicks == []
+    assert recorder.swipes == []
+    assert session["sweep_runs"] == 1
+
+
+def test_dialog_stamina_lower_than_plan_uses_the_dialog_count():
+    # 计划体力 105（3 次），弹窗只读到 70（2 次）：P-198 的判据以弹窗为准，
+    # 反推 2 次、不改计划文档、也不点增减键。P-125 的「以弹窗读数为准」在这里生效。
+    ok, recorder, session = _run(
+        "set_sweep_count_by_stamina", dict(BASE, final_stamina=105), [70, 0]
     )
+    assert ok is True
+    assert recorder.clicks == []
+    assert recorder.swipes == []
+    assert session["sweep_runs"] == 2
 
 
 def test_potion_recovery_is_included_in_the_stamina():
@@ -161,7 +326,8 @@ def test_potion_recovery_is_included_in_the_stamina():
     )
     assert ok is True
     assert session["sweep_runs"] == expected
-    assert len(recorder.clicks) == pipeline.SWEEP_RESET_MINUS_CLICKS + expected - 1
+    assert recorder.clicks == []
+    assert recorder.swipes == []
 
 
 def test_potion_recovery_raises_the_count_when_it_matters():
@@ -183,55 +349,110 @@ def test_potion_recovery_raises_the_count_when_it_matters():
     )
     assert without[0] is True
     assert without[2]["sweep_runs"] == 6       # 100 // 15
-    assert without[1].clicks == (
-        [pipeline.SWEEP_MINUS_POINT] * pipeline.SWEEP_RESET_MINUS_CLICKS
-        + [pipeline.SWEEP_PLUS_POINT] * 5
-    )
+    assert without[1].clicks == []
+    assert without[1].swipes == []
     assert with_potion[0] is True
     assert with_potion[2]["sweep_runs"] == 8   # 120 // 15，药量确实算进去了
-    assert with_potion[1].clicks == (
-        [pipeline.SWEEP_MINUS_POINT] * pipeline.SWEEP_RESET_MINUS_CLICKS
-        + [pipeline.SWEEP_PLUS_POINT] * 7
-    )
+    assert with_potion[1].clicks == []
+    assert with_potion[1].swipes == []
 
 
 def test_target_above_ten_is_capped_at_ten_for_the_dialog():
-    # 体力 5000、单次 35：算出 142 次，弹窗上限 10 -> 归位后按 9 下加号
+    # 体力 5000、单次 35：算出 142 次，弹窗一次只能 10 -> 按 10 核对，仍然零点击零滑动
     ok, recorder, session = _run(
         "set_sweep_count_by_stamina", dict(BASE, final_stamina=5000), [5000, 5000 - 10 * 35]
     )
     assert ok is True
     assert session["sweep_runs"] == 10
-    assert recorder.clicks == (
-        [pipeline.SWEEP_MINUS_POINT] * pipeline.SWEEP_RESET_MINUS_CLICKS
-        + [pipeline.SWEEP_PLUS_POINT] * 9
-    )
+    assert recorder.clicks == []
+    assert recorder.swipes == []
 
 
-def test_count_correction_keeps_the_planned_sweep_runs():
-    # 归位补点后弹窗仍停在 1 次（扫荡后=70），预期 0：按差值减 2 下，复核通过
+def test_spent_stamina_that_is_not_a_multiple_of_cost_stops():
+    # 现在=105、扫荡后=100：差值 5 不是单次消耗 35 的整数倍 -> 读数不可信，
+    # 直接停（打红任务），绝不猜一个次数去点界面。
     ok, recorder, session = _run(
-        "set_sweep_count_by_stamina", dict(BASE, final_stamina=105), [105, 70, 0]
+        "set_sweep_count_by_stamina", dict(BASE, final_stamina=105), [105, 100]
     )
-    assert ok is True
-    assert recorder.clicks == (
-        [pipeline.SWEEP_MINUS_POINT] * pipeline.SWEEP_RESET_MINUS_CLICKS
-        + [pipeline.SWEEP_PLUS_POINT] * 2
-        + [pipeline.SWEEP_MINUS_POINT] * 2
-    )
-    assert session["sweep_runs"] == 3
+    assert ok is False
+    assert recorder.clicks == []
+    assert recorder.swipes == []
+    assert "sweep_runs" not in session or session["sweep_runs"] != 1
 
 
 def test_plan_runs_are_overwritten_by_the_stamina_formula():
-    ok, _, session = _run(
+    ok, recorder, session = _run(
         "set_sweep_count_by_stamina", dict(BASE, sweep_runs=9), [105, 0]
     )
     assert ok is True
     assert session["sweep_runs"] == 3
+    assert recorder.clicks == []
+    assert recorder.swipes == []
+
+
+def _expected_reset_swipe(start=None):
+    """滑轨归 1 的期望滑动（默认中段先试，见 _reset_sweep_to_one 步骤 b）。
+
+    坐标来自实机帧 04a/04b（2026-12-05）逐像素实测：滑轨有效区间 x=[299..495]，
+    减号右缘 287 与滑轨左缘 299 之间是 12px 死区，所以左端点击必须是 306 而不是 295。
+    """
+    assert pipeline.SWEEP_SLIDER_LEFT == (306, 560)
+    assert pipeline.SWEEP_SLIDER_MID == (365, 560)
+    assert pipeline.SWEEP_SLIDER_RIGHT == (485, 560)
+    assert pipeline.SWEEP_SLIDER_DRAG_END == (285, 560)
+    assert pipeline.SWEEP_SLIDER_SWIPE_MS == 650
+    assert pipeline.SWEEP_SLIDER_SETTLE_DELAY == 0.6
+    assert pipeline.SWEEP_RESET_MINUS_FALLBACK == 5
+    start = start or pipeline.SWEEP_SLIDER_MID
+    return (
+        start[0],
+        start[1],
+        pipeline.SWEEP_SLIDER_DRAG_END[0],
+        pipeline.SWEEP_SLIDER_DRAG_END[1],
+        pipeline.SWEEP_SLIDER_SWIPE_MS,
+    )
+
+
+def _expected_reset_mid_swipe():
+    return _expected_reset_swipe(pipeline.SWEEP_SLIDER_MID)
+
+
+def _expected_reset_right_swipe():
+    return _expected_reset_swipe(pipeline.SWEEP_SLIDER_RIGHT)
+
+
+def test_slider_coordinates_sit_inside_the_real_track_pixels():
+    """实机帧回归：所有起手点都必须落在滑轨 x=[299..495] 内，避开 287..299 死区。
+
+    旧值 LEFT=(295,560) 落在死区、RIGHT=(500,560) 落在滑轨右界 495 之外，
+    Unity Slider 对这两种按下都不触发拖拽 —— 这正是 00:49 那次滑动+点击全空放的根因。
+    """
+    for name in ("SWEEP_SLIDER_LEFT", "SWEEP_SLIDER_MID", "SWEEP_SLIDER_RIGHT"):
+        x, y = getattr(pipeline, name)
+        assert 299 <= x <= 495, (name, x)
+        assert y == 560, (name, y)
+    # 左拉终点必须越过滑轨左缘，才能真正拖到底
+    assert pipeline.SWEEP_SLIDER_DRAG_END[0] < 299
+    # 减号点仍是实测中心 (250, 560)，与滑轨左端 306 分属不同控件
+    assert pipeline.SWEEP_MINUS_POINT == (250, 560)
+    assert pipeline.SWEEP_MINUS_POINT[0] < pipeline.SWEEP_SLIDER_LEFT[0]
+
+
+def test_reader_helpers_accept_list_or_object_boxes():
+    """双行联合框兜底要能吃两种 box 形状：列表 [x,y,w,h] 与对象属性 x/y/w/h。"""
+    assert pipeline._box_origin(SimpleNamespace(box=[770, 561, 9, 10])) == (770, 561)
+    assert pipeline._box_origin(SimpleNamespace(box=(12, 34, 5, 6))) == (12, 34)
+    assert pipeline._box_origin(
+        SimpleNamespace(box=SimpleNamespace(x=770, y=561, w=9, h=10))
+    ) == (770, 561)
+    assert pipeline._box_origin(SimpleNamespace(box=None)) is None
+    assert pipeline._box_origin(SimpleNamespace()) is None
+    assert pipeline._box_origin(SimpleNamespace(box=[1])) is None
 
 
 def test_custom_runs_mode_defers_to_the_batch_plan():
-    # 「指定次数」下这个操作必须让位给 batches，不能用体力覆盖用户指定的次数
+    # 「指定次数」下这个操作必须让位给 batches，不能用体力覆盖用户指定的次数；
+    # 点击滑轨左端确认 280 - 35 = 245 后，点 7 次 SWEEP_PLUS_POINT，复核 0 通过
     session = {
         "mode": "指定次数",
         "cost": 35,
@@ -239,16 +460,585 @@ def test_custom_runs_mode_defers_to_the_batch_plan():
         "batches": [8, 2],
         "batch_index": 0,
     }
+    # 快路(280) -> 点左端后归 1(245) -> 加 7 次后复核(0)
     ok, recorder, out = _run(
-        "set_sweep_count_by_stamina", session, [280, 280 - 8 * 35]
+        "set_sweep_count_by_stamina", session, [280, 280, 245, 0]
     )
     assert ok is True
     assert out["sweep_runs"] == 8          # 8 次，不是 9999 // 35
-    assert recorder.clicks == (
-        [pipeline.SWEEP_MINUS_POINT] * pipeline.SWEEP_RESET_MINUS_CLICKS
-        + [pipeline.SWEEP_PLUS_POINT] * 7
-    )
+    assert recorder.swipes == []
+    assert recorder.clicks == [pipeline.SWEEP_SLIDER_LEFT] + [pipeline.SWEEP_PLUS_POINT] * 7
     assert out["batch_index"] == 0         # 没动批次指针
+
+
+def test_set_sweep_count_target_eight_resets_via_slider_and_clicks_plus_seven():
+    # set_sweep_count 操作（指定次数主路径）：点击左端 / 中段左拉确认 280 - 35 = 245，
+    # 点 7 次加号，复核 0 通过
+    session = {
+        "mode": "指定次数",
+        "cost": 35,
+        "final_stamina": 280,
+        "batches": [8],
+        "batch_index": 0,
+    }
+    # 快路(280) -> 点左端后仍 8 次(280) -> 中段左拉后归 1(245) -> 加 7 次后复核(0)
+    ok, recorder, _ = _run("set_sweep_count", session, [280, 280, 280, 245, 0])
+    assert ok is True
+    assert recorder.swipes == [_expected_reset_mid_swipe()]
+    assert recorder.clicks == [pipeline.SWEEP_SLIDER_LEFT] + [pipeline.SWEEP_PLUS_POINT] * 7
+
+
+def test_set_sweep_count_target_one_returns_immediately_after_slider_reset():
+    # 指定次数 target=1：中段左拉一次到位确认 before - cost 后直接返回 True，
+    # 0 次加号点击、1 次 swipe，且不再多等一轮截图（尾随哨兵读数若被多读会导致失败）
+    session = {
+        "mode": "指定次数",
+        "cost": 35,
+        "final_stamina": 280,
+        "batches": [1],
+        "batch_index": 0,
+    }
+    # 快路(280) -> 点左端(280) -> 中段左拉(245 命中)
+    ok, recorder, _ = _run("set_sweep_count", session, [280, 280, 280, 245, 999])
+    assert ok is True
+    assert recorder.swipes == [_expected_reset_mid_swipe()]
+    assert recorder.clicks == [pipeline.SWEEP_SLIDER_LEFT]
+
+
+def test_zero_click_fast_path_when_the_dialog_already_shows_one_run():
+    # 零操作快路：弹窗打开就是 1 次（现在=280、扫荡后=245），一下都不滑动、不点击
+    session = {
+        "mode": "指定次数",
+        "cost": 35,
+        "final_stamina": 280,
+        "batches": [1],
+        "batch_index": 0,
+    }
+    ok, recorder, _ = _run("set_sweep_count", session, [280, 245])
+    assert ok is True
+    assert recorder.swipes == []
+    assert recorder.clicks == []
+
+
+def test_slider_miss_falls_back_to_left_endpoint_click_then_reaches_target():
+    # 快路/左端点都没归 1（仍停在高次数 8 次 -> 扫荡后=0）
+    # -> 中段左拉未中(0) -> 右端左拉仍中(0) -> 减号一次归 1（扫荡后=245）
+    # -> 再加 3 次到 target=4（扫荡后=140）
+    session = {
+        "mode": "指定次数",
+        "cost": 35,
+        "final_stamina": 280,
+        "batches": [4],
+        "batch_index": 0,
+    }
+    ok, recorder, _ = _run("set_sweep_count", session, [280, 0, 0, 0, 0, 245, 140])
+    assert ok is True
+    assert recorder.swipes == [_expected_reset_mid_swipe(), _expected_reset_right_swipe()]
+    assert recorder.clicks == (
+        [pipeline.SWEEP_SLIDER_LEFT]
+        + [pipeline.SWEEP_MINUS_POINT]
+        + [pipeline.SWEEP_PLUS_POINT] * 3
+    )
+
+
+def test_slider_right_start_swipe_handles_a_high_count_handle():
+    # 香川大典那种高次数：手柄停在最右端 x=[427..495]，中段 365 抓不到，
+    # 右端 485 左拉才归 1（扫荡后=245），随后加 1 次到 target=2（扫荡后=210）
+    session = {
+        "mode": "指定次数",
+        "cost": 35,
+        "final_stamina": 280,
+        "batches": [2],
+        "batch_index": 0,
+    }
+    # 快路(280) -> 点左端(280) -> 中段左拉(280 未动) -> 右端左拉(245 命中) -> 加 1 次(210)
+    ok, recorder, _ = _run("set_sweep_count", session, [280, 280, 280, 280, 245, 210])
+    assert ok is True
+    assert recorder.swipes == [_expected_reset_mid_swipe(), _expected_reset_right_swipe()]
+    assert recorder.clicks == [pipeline.SWEEP_SLIDER_LEFT, pipeline.SWEEP_PLUS_POINT]
+
+
+def test_slider_and_left_click_stuck_at_two_uses_minus_fallback_then_reaches_target():
+    # 快路 + 点左端 + 两段左拉后停在 2 次（扫荡后=210）
+    # -> 减号微调最多 5 次归 1（扫荡后=245）-> 再加到 target=3（扫荡后=175）
+    session = {
+        "mode": "指定次数",
+        "cost": 35,
+        "final_stamina": 280,
+        "batches": [3],
+        "batch_index": 0,
+    }
+    # 2 次减号才从 210 调到 245（模拟第一次减号抖动未动、第二次到位）
+    ok, recorder, _ = _run(
+        "set_sweep_count", session, [280, 210, 210, 210, 210, 210, 245, 175]
+    )
+    assert ok is True
+    assert recorder.swipes == [_expected_reset_mid_swipe(), _expected_reset_right_swipe()]
+    assert recorder.clicks == (
+        [pipeline.SWEEP_SLIDER_LEFT]
+        + [pipeline.SWEEP_MINUS_POINT] * 2
+        + [pipeline.SWEEP_PLUS_POINT] * 2
+    )
+
+
+def test_unconfirmed_reset_to_one_fails_closed_without_blind_plus_clicks():
+    # 快路 + 点左端 + 两段左拉 + 5 次减号后仍未复核到 1（恒异常值与恒 None 两种场景）
+    # -> fail-closed 返回 False，绝不在基准未知时盲点 SWEEP_PLUS_POINT
+    session = {
+        "mode": "指定次数",
+        "cost": 35,
+        "final_stamina": 280,
+        "batches": [5],
+        "batch_index": 0,
+    }
+    for tail in ([140] * 30, [None] * 30):
+        ok, recorder, _ = _run("set_sweep_count", dict(session), [280] + tail)
+        assert ok is False, tail
+        assert pipeline.SWEEP_PLUS_POINT not in recorder.clicks, tail
+        assert recorder.swipes == [
+            _expected_reset_mid_swipe(), _expected_reset_right_swipe()
+        ], tail
+        assert recorder.clicks == (
+            [pipeline.SWEEP_SLIDER_LEFT]
+            + [pipeline.SWEEP_MINUS_POINT] * pipeline.SWEEP_RESET_MINUS_FALLBACK
+        ), tail
+
+
+# ---------- 「扫荡后 = 0」单数字：双行联合框兜底 ----------
+
+class _PanelResult:
+    """模拟 run_recognition 的返回：best_result + all_results。"""
+
+    def __init__(self, items):
+        self.all_results = [SimpleNamespace(**item) for item in items]
+        self.best_result = self.all_results[0] if self.all_results else None
+
+
+# 实机帧 04b（2026-12-05 00:49:34）联合框 [590,500,225,95] 的真实 OCR 结果
+# （真 MaaFW 引擎重放）：左侧标签两行 + 右侧两个多位数。
+_REAL_PANEL_ITEMS = [
+    # 左侧文字标签，坐标在 x<700 的标签区，必须被跳过
+    {"text": "现在：", "box": [600, 511, 48, 22], "score": 0.993},
+    {"text": "241", "box": [744, 513, 36, 19], "score": 0.999},
+    {"text": "扫荡后：", "box": [600, 556, 60, 22], "score": 0.989},
+    {"text": "121", "box": [745, 557, 34, 19], "score": 0.999},
+]
+
+
+def _run_panel_fallback(items, best_none=False):
+    """直接调 _ocr_sweep_panel_fallback，记录传给 run_recognition 的参数。"""
+    seen = []
+
+    class Context:
+        def run_recognition(self, node, image, pipeline_override=None):
+            seen.append((node, image, pipeline_override))
+            if best_none:
+                return SimpleNamespace(all_results=[], best_result=None)
+            return _PanelResult(items)
+
+    value = pipeline._ocr_sweep_panel_fallback(Context(), object())
+    return value, seen
+
+
+def test_panel_fallback_reads_before_and_after_from_the_combined_roi():
+    """实机帧形状：双行联合框 [590,500,225,95] 一次 OCR 就读到 before=241、after=121。"""
+    (before, after), seen = _run_panel_fallback(_REAL_PANEL_ITEMS)
+    assert (before, after) == (241, 121)
+    # 必须用联合框、清空 expected（否则 0 会被期望文本过滤掉）
+    node, _image, override = seen[0]
+    assert node == "每日探索_读取扫荡面板"
+    assert override["每日探索_读取扫荡面板"]["recognition"] == "OCR"
+    assert override["每日探索_读取扫荡面板"]["roi"] == pipeline.ROI_SWEEP_PANEL_COMBINED
+    assert pipeline.ROI_SWEEP_PANEL_COMBINED == [590, 500, 225, 95]
+    assert override["每日探索_读取扫荡面板"]["expected"] == []
+
+
+def test_panel_fallback_skips_labels_without_numbers_and_left_side_text():
+    # 标签「现在：」「扫荡后：」不含数字 -> 跳过；x<700 的含数字条目也不归到任何一行
+    items = [
+        {"text": "现在：", "box": [600, 511, 62, 18], "score": 0.9},
+        {"text": "999", "box": [660, 530, 20, 12], "score": 0.9},   # 左侧，必须跳过
+        {"text": "扫荡后：", "box": [600, 556, 78, 18], "score": 0.9},
+        {"text": "0", "box": [770, 561, 9, 10], "score": 0.9},
+    ]
+    assert _run_panel_fallback(items)[0] == (None, 0)
+
+
+def test_panel_fallback_skips_items_without_coordinates():
+    # 无 box 的条目不能靠猜归属，必须跳过
+    items = [
+        {"text": "240", "box": None, "score": 0.9},
+        {"text": "0", "box": [770, 561, 9, 10], "score": 0.9},
+    ]
+    assert _run_panel_fallback(items)[0] == (None, 0)
+
+
+def test_panel_fallback_falls_back_to_best_result_when_all_results_is_empty():
+    seen = []
+
+    class Context:
+        def run_recognition(self, node, image, pipeline_override=None):
+            seen.append(node)
+            return SimpleNamespace(
+                all_results=[],
+                best_result=SimpleNamespace(text="0", box=[770, 561, 9, 10]),
+            )
+
+    assert pipeline._ocr_sweep_panel_fallback(Context(), object()) == (None, 0)
+    assert seen == ["每日探索_读取扫荡面板"]
+
+
+def test_panel_fallback_returns_none_none_when_nothing_is_recognized():
+    assert _run_panel_fallback([], best_none=True)[0] == (None, None)
+
+    class Context:
+        def run_recognition(self, node, image, pipeline_override=None):
+            return None
+
+    assert pipeline._ocr_sweep_panel_fallback(Context(), object()) == (None, None)
+
+
+def test_sweep_after_roi_height_keeps_single_digit_readable():
+    """实机证据：ROI_SWEEP_AFTER 高度 45 会把单数字整行判废，高度 40 才读到。
+
+    真 MaaFW 引擎重放（2026-12-05）：
+      04a（扫荡后=1，单数字）    h=45 -> []           h=40 -> [('1', 0.972)]
+      02a（扫荡后=7，单数字）    h=45 -> [('7',.967)] h=40 -> [('7',0.995)]
+      04b（扫荡后=121，多位数）  h=45 -> [('121',.999)] h=40 -> [('121',.999)]
+    """
+    x, y, w, h = pipeline.ROI_SWEEP_AFTER
+    assert (x, y, w) == (730, 545, 80), (x, y, w)
+    assert h == 40, "高度必须收到 40：45 时单数字整行读空（04a 实测）"
+    assert pipeline.ROI_SWEEP_BEFORE == [730, 500, 80, 45]
+
+
+def test_panel_fallback_drops_the_single_char_non_digit_result():
+    """实机事实：联合框对单字符给的是非数字（04a 返回 '、', score=0.168）。
+
+    本兜底必须把它当「没读到」，绝不能把 '、' 猜成 0 —— 猜错会直接把次数算错。
+    """
+    rows = [
+        {"text": "现在：", "box": [600, 511, 48, 22], "score": 0.993},
+        {"text": "241", "box": [744, 513, 36, 19], "score": 0.999},
+        {"text": "扫荡后：", "box": [600, 556, 60, 22], "score": 0.989},
+        {"text": "、", "box": [768, 561, 9, 9], "score": 0.168},
+    ]
+    assert _run_panel_fallback(rows)[0] == (241, None)
+
+
+def _run_sweep_dialog(ocr_values, panel_items, best_none=False):
+    """跑一次 _read_sweep_dialog：窄 ROI 走 ocr_values，联合框走 panel_items。"""
+    recorder = Recorder()
+    calls = []
+    original_ocr = pipeline._ocr_digits
+    original_panel = pipeline._ocr_sweep_panel_fallback
+    original_sleep = pipeline.time.sleep
+    try:
+        pipeline._ocr_digits = _ocr_script(list(ocr_values))
+        pipeline._ocr_sweep_panel_fallback = (
+            lambda _context, _image: calls.append("panel") or panel_items
+        )
+        pipeline.time.sleep = lambda _seconds: None
+        context = _make_context(recorder)
+        value = pipeline.DailyStaminaAction._read_sweep_dialog(context)
+        return value, calls
+    finally:
+        pipeline._ocr_digits = original_ocr
+        pipeline._ocr_sweep_panel_fallback = original_panel
+        pipeline.time.sleep = original_sleep
+
+
+def test_read_sweep_dialog_uses_panel_fallback_when_the_narrow_roi_reads_nothing():
+    """窄 ROI 整行读空（点击动画/抖动）时，联合框补出缺失的一方。"""
+    (before, after), calls = _run_sweep_dialog([240, None], (240, 121))
+    assert (before, after) == (240, 121)
+    assert calls == ["panel"]
+
+
+def test_read_sweep_dialog_fills_each_side_independently():
+    # 只有 before 漏检时，用联合框的 before；after 仍用原窄 ROI 的读数
+    assert _run_sweep_dialog([None, 0], (240, 999))[0] == (240, 0)
+    # 只有 after 漏检时，用联合框的 after
+    assert _run_sweep_dialog([240, None], (999, 0))[0] == (240, 0)
+    # 两边都漏检时，两边都靠联合框补
+    assert _run_sweep_dialog([None, None], (240, 0))[0] == (240, 0)
+
+
+def test_read_sweep_dialog_takes_the_raw_path_without_calling_the_fallback():
+    (before, after), calls = _run_sweep_dialog([240, 0], (1, 2))
+    assert (before, after) == (240, 0)
+    assert calls == []
+
+
+def test_read_sweep_dialog_still_fails_when_both_paths_read_nothing():
+    assert _run_sweep_dialog([None, None], (None, None))[0] == (None, None)
+
+
+def _run_after_digits(raw_values, panel_items):
+    original_ocr = pipeline._ocr_digits
+    original_panel = pipeline._ocr_sweep_panel_fallback
+    try:
+        pipeline._ocr_digits = _ocr_script(list(raw_values))
+        pipeline._ocr_sweep_panel_fallback = lambda _c, _i: panel_items
+        return pipeline._read_sweep_after_digits(SimpleNamespace(), object())
+    finally:
+        pipeline._ocr_digits = original_ocr
+        pipeline._ocr_sweep_panel_fallback = original_panel
+
+
+def test_read_sweep_after_digits_prefers_the_narrow_roi_then_falls_back():
+    assert _run_after_digits([0], (240, 999)) == 0        # 窄 ROI 读到 0 就不兜底
+    assert _run_after_digits([None], (240, 0)) == 0       # 漏检时用联合框的 after
+    assert _run_after_digits([None], (240, None)) is None
+
+
+def test_consume_all_mode_accepts_after_zero_without_erroring_out():
+    """before == cost 的边界：「扫荡后 = 0」是合法读数，必须反推 1 次而不是报错。
+
+    只够扫 1 次时弹窗打开就是 1 次；这里钉住「扫荡后读到 0 也要照常反推」这条口径
+    （单数字能否被 OCR 读到由 ROI 高度保证，见 test_sweep_after_roi_height_*）。
+    """
+    session = dict(BASE, cost=40, final_stamina=40)
+    ok, recorder, out = _run(
+        "set_sweep_count_by_stamina", session, [40, None], panel=(40, 0)
+    )
+    assert ok is True
+    assert out["sweep_runs"] == 1
+    assert recorder.clicks == []
+    assert recorder.swipes == []
+
+
+def test_reset_to_one_confirms_immediately_when_one_after_is_zero():
+    """before == cost 时 one_after == 0：归 1 校验必须认 0，且零滑动零点击直接确认。
+
+    直接调 _reset_sweep_to_one —— 窄 ROI 的「扫荡后」漏检（None），
+    联合框给出 0，命中后必须立刻返回，不再滑动/点击。
+    """
+    recorder = Recorder()
+    original_ocr = pipeline._ocr_digits
+    original_panel = pipeline._ocr_sweep_panel_fallback
+    original_click = pipeline._click
+    original_swipe = pipeline._swipe
+    original_sleep = pipeline.time.sleep
+    try:
+        pipeline._ocr_digits = lambda *_a, **_kw: None       # 窄 ROI 永远读不到
+        pipeline._ocr_sweep_panel_fallback = lambda _c, _i: (40, 0)
+        pipeline._click = lambda _c, x, y: recorder.clicks.append((x, y))
+        pipeline._swipe = (
+            lambda _c, x1, y1, x2, y2, duration=650:
+            recorder.swipes.append((x1, y1, x2, y2, duration))
+        )
+        pipeline.time.sleep = lambda _s: None
+        confirmed, actual = pipeline.DailyStaminaAction._reset_sweep_to_one(
+            _make_context(recorder), 40, 40
+        )
+    finally:
+        pipeline._ocr_digits = original_ocr
+        pipeline._ocr_sweep_panel_fallback = original_panel
+        pipeline._click = original_click
+        pipeline._swipe = original_swipe
+        pipeline.time.sleep = original_sleep
+    assert confirmed is True
+    assert actual == 0
+    assert recorder.clicks == []
+    assert recorder.swipes == []
+
+
+# ---------- P-283：按钮「燃料 -X」反推「扫荡后」（窄 ROI + 联合框均漏检单字 0） ----------
+
+def test_read_sweep_fuel_cost_parses_button_text_and_rejects_noise():
+    """实机证据（2026-12-05 12:31:22）：ROI_SWEEP_FUEL_COST [800, 515, 300, 70] 读「燃料 -X」。
+
+    兼容 all_results / best_result / raw_detail / text 等识别返回形状，
+    仅认「燃料」或相邻框减号后的正整数，绝不把「开始战斗」或无关噪声误判成消耗。
+    """
+    assert pipeline.ROI_SWEEP_FUEL_COST == [800, 515, 300, 70]
+    seen = []
+
+    def run_fuel_ocr(reco_result):
+        class Context:
+            def run_recognition(self, node, image, pipeline_override=None):
+                seen.append((node, pipeline_override))
+                return reco_result
+
+        return pipeline._read_sweep_fuel_cost(Context(), object())
+
+    # 1) 标准 all_results：同框「燃料-280」「燃料 -40」
+    assert run_fuel_ocr(_PanelResult([
+        {"text": "燃料-280", "box": [858, 540, 82, 22], "score": 0.998},
+        {"text": "开始战斗", "box": [962, 536, 98, 28], "score": 0.999},
+    ])) == 280
+    node, override = seen[0]
+    assert override[node]["recognition"] == "OCR"
+    assert override[node]["roi"] == [800, 515, 300, 70]
+    assert override[node]["expected"] == []
+
+    # 2) 全角/数学减号与空格变体 + FakeReco 只有 best_result
+    assert run_fuel_ocr(SimpleNamespace(
+        all_results=[],
+        best_result=SimpleNamespace(text="燃料 − 40"),
+    )) == 40
+    assert run_fuel_ocr(SimpleNamespace(
+        best_result=SimpleNamespace(text="燃料－240"),
+    )) == 240
+
+    # 3) 分框返回：「燃料」与右侧「-280」拆成两个相邻框
+    assert run_fuel_ocr(_PanelResult([
+        {"text": "燃料", "box": [858, 540, 38, 22], "score": 0.995},
+        {"text": "-280", "box": [900, 540, 42, 22], "score": 0.996},
+        {"text": "开始战斗", "box": [962, 536, 98, 28], "score": 0.999},
+    ])) == 280
+
+    # 4) 兼容 raw_detail JSON/dict、直接带 text 的桩对象，以及「燃料」漏检时显式减号「- 280」
+    assert run_fuel_ocr(SimpleNamespace(
+        raw_detail=json.dumps({"all": [{"text": "燃料 -80"}]}),
+    )) == 80
+    assert run_fuel_ocr(SimpleNamespace(text="燃料-120")) == 120
+    assert run_fuel_ocr(SimpleNamespace(best_result=SimpleNamespace(text="- 280"))) == 280
+
+    # 5) 拒绝噪声：只有「开始战斗」、0、纯无关数字、「燃料」在「-280」右侧（顺序颠倒）
+    assert run_fuel_ocr(_PanelResult([
+        {"text": "开始战斗", "box": [962, 536, 98, 28], "score": 0.999},
+    ])) is None
+    assert run_fuel_ocr(_PanelResult([
+        {"text": "开始战斗 2", "box": [962, 536, 98, 28], "score": 0.85},
+    ])) is None
+    assert run_fuel_ocr(_PanelResult([
+        {"text": "燃料-0", "box": [858, 540, 60, 22], "score": 0.9},
+    ])) is None
+    assert run_fuel_ocr(_PanelResult([
+        {"text": "-280", "box": [810, 540, 42, 22], "score": 0.9},
+        {"text": "燃料", "box": [900, 540, 38, 22], "score": 0.9},
+    ])) is None
+    assert run_fuel_ocr(None) is None
+
+
+def test_p283_consume_all_infers_after_zero_from_fuel_button_with_zero_clicks():
+    """复现 2026-12-05 12:31:22 星币第7层实机故障：
+    现在=280，单次=40（7次），ROI_SWEEP_AFTER 与 ROI_SWEEP_PANEL_COMBINED 均读不到单字 '0'，
+    但右侧按钮 ROI_SWEEP_FUEL_COST 读到「燃料-280」 -> 反推 扫荡后=0，零点击直接通过！
+    """
+    handler = _LogCapture()
+    logger = logging.getLogger("laa.daily_stamina")
+    old_level = logger.level
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    original_ocr = pipeline._ocr_digits
+    original_panel = pipeline._ocr_sweep_panel_fallback
+    original_sleep = pipeline.time.sleep
+    recorder = Recorder()
+    try:
+        # 窄 ROI：before=280，after=None（PP-OCR 把 '0' 读成 '+' 丢弃）
+        pipeline._ocr_digits = _ocr_script([280, None])
+        # 双行联合框：before=280，after=None（PP-OCR 把 '0' 读成 'C' 丢弃）
+        pipeline._ocr_sweep_panel_fallback = lambda _c, _i: (280, None)
+        pipeline.time.sleep = lambda _s: None
+        pipeline._SESSION.clear()
+        pipeline._SESSION.update({
+            "mode": "消耗完体力",
+            "cost": 40,
+            "final_stamina": 280,
+            "use_potion": False,
+        })
+
+        context = _make_context(recorder)
+        # 让真实 _read_sweep_fuel_cost 走 context.run_recognition 返回实机形状 '燃料-280'
+        context.run_recognition = lambda node, image, pipeline_override=None: _PanelResult([
+            {"text": "燃料-280", "box": [858, 540, 82, 22], "score": 0.998},
+            {"text": "开始战斗", "box": [962, 536, 98, 28], "score": 0.999},
+        ])
+
+        ok = pipeline.DailyStaminaAction._confirm_sweep_count_from_dialog(context)
+        out = dict(pipeline._SESSION)
+    finally:
+        pipeline._ocr_digits = original_ocr
+        pipeline._ocr_sweep_panel_fallback = original_panel
+        pipeline.time.sleep = original_sleep
+        pipeline._SESSION.clear()
+        logger.removeHandler(handler)
+        logger.setLevel(old_level)
+
+    assert ok is True
+    assert out["sweep_runs"] == 7
+    assert recorder.clicks == []
+    assert recorder.swipes == []
+    assert any(
+        "扫荡弹窗‘扫荡后’单字漏检，由按钮‘燃料-280’反推：现在=280 -> 扫荡后=0" in m
+        for m in handler.messages
+    ), handler.messages
+
+
+def test_p283_custom_runs_infers_after_zero_in_reset_and_verify_loops():
+    """「指定次数」两条路径遇到 after=0 漏检时，均由按钮「燃料-40」/「燃料-80」反推成功：
+    1) before=40, cost=40, target=1：_reset_sweep_to_one 经 _shot_after_value(context, before, cost)
+       由「燃料-40」反推 after=0，零点击零滑动确认归 1；
+    2) before=80, cost=40, target=2：归 1 读到 40，点 1 次加号后末段复核 after=0 漏检，
+       由「燃料-80」反推 actual=0 复核通过！
+    """
+    # 场景 1：归 1 时 before=40, cost=40 -> one_after=0 漏检，按钮「燃料-40」反推 0
+    ok1, rec1, out1 = _run(
+        "set_sweep_count",
+        {"mode": "指定次数", "cost": 40, "final_stamina": 40, "batches": [1], "batch_index": 0},
+        [40, None],          # _read_sweep_before=40，_shot_after_value 窄 ROI=None
+        panel=(40, None),    # 联合框 after 也漏检
+        fuel_cost=40,        # 按钮「燃料-40」
+    )
+    assert ok1 is True
+    assert rec1.clicks == []
+    assert rec1.swipes == []
+
+    # 场景 2：校到 target=2 时 before=80, cost=40 -> 归 1 读到 40，点 1 次加号后 after=0 漏检，
+    # 按钮「燃料-80」反推 actual=0 命中 expected_after=0
+    ok2, rec2, _ = _run(
+        "set_sweep_count",
+        {"mode": "指定次数", "cost": 40, "final_stamina": 80, "batches": [2], "batch_index": 0},
+        [80, 40, None],      # before=80 -> 归 1 快路读到 40 -> 加 1 次后窄 ROI 漏检 None
+        panel=(80, None),    # 联合框 after 也漏检
+        fuel_cost=80,        # 按钮「燃料-80」
+    )
+    assert ok2 is True
+    assert rec2.swipes == []
+    assert rec2.clicks == [pipeline.SWEEP_PLUS_POINT]
+
+
+def test_p283_invalid_fuel_cost_is_rejected_and_stays_fail_closed():
+    """按钮文本异常（fuel_cost > before、fuel_cost <= 0、不能被 cost 整除、before 为 None）
+    一律拒绝反推，保持 fail-closed 不盲点！
+    """
+    # 1) fuel_cost=320 > before=280 -> 拒绝反推，「消耗完体力」报错停止且零点击
+    ok_over, rec_over, _ = _run(
+        "set_sweep_count_by_stamina",
+        {"mode": "消耗完体力", "cost": 40, "final_stamina": 280, "use_potion": False},
+        [280, None, 280, None, 280, None],
+        panel=(280, None),
+        fuel_cost=320,
+    )
+    assert ok_over is False
+    assert rec_over.clicks == []
+    assert rec_over.swipes == []
+
+    # 2) fuel_cost=250 不能被 cost=40 整除 -> 拒绝反推，「消耗完体力」报错停止且零点击
+    ok_mod, rec_mod, _ = _run(
+        "set_sweep_count_by_stamina",
+        {"mode": "消耗完体力", "cost": 40, "final_stamina": 280, "use_potion": False},
+        [280, None, 280, None, 280, None],
+        panel=(280, None),
+        fuel_cost=250,
+    )
+    assert ok_mod is False
+    assert rec_mod.clicks == []
+    assert rec_mod.swipes == []
+
+    # 3) 「指定次数」末段复核时 fuel_cost=95（> before=80 或不整除）-> 拒绝反推，3 次复核失败停止
+    ok_verify, rec_verify, _ = _run(
+        "set_sweep_count",
+        {"mode": "指定次数", "cost": 40, "final_stamina": 80, "batches": [2], "batch_index": 0},
+        [80, 40, None, None, None],
+        panel=(80, None),
+        fuel_cost=95,
+    )
+    assert ok_verify is False
+    assert rec_verify.clicks == [pipeline.SWEEP_PLUS_POINT]  # 归1确认后点了1次加号，复核读不到不再乱点
 
 
 def test_custom_runs_mode_without_a_pending_batch_stops():
@@ -259,6 +1049,7 @@ def test_custom_runs_mode_without_a_pending_batch_stops():
     )
     assert ok is False
     assert recorder.clicks == []
+    assert recorder.swipes == []
 
 
 # ---------- prepare：读设置 → 读体力 → 算计划 → 判断用多少药 ----------
@@ -528,6 +1319,27 @@ def test_input_int_falls_back_to_input_array_and_default():
             pipeline.instance_config_path = original
 
 
+def test_layer_selection_prefers_the_selected_stages_suboption():
+    interface = json.loads((ROOT / "assets" / "interface.json").read_text(encoding="utf-8-sig"))
+    for case in interface["option"]["关卡选择"]["cases"]:
+        if case["name"] == "技能磨砺（技能书）":
+            case["option"] = ["第几层（1-5）"]
+    selected = {"关卡选择": "技能磨砺（技能书）", "第几层": "第7层", "第几层（1-5）": "第5层"}
+    original_interface = pipeline._interface_data
+    original_selected = pipeline._selected_cases
+    try:
+        pipeline._interface_data = lambda: interface
+        pipeline._selected_cases = lambda: selected
+        assert pipeline._selected_layer(selected) == "第5层"
+        selected["第几层（1-5）"] = ""
+        assert pipeline._selected_layer(selected) == ""
+        interface["option"]["关卡选择"]["cases"][0]["option"] = []
+        assert pipeline._selected_layer(selected) == "第7层"
+    finally:
+        pipeline._interface_data = original_interface
+        pipeline._selected_cases = original_selected
+
+
 def test_load_settings_picks_up_input_values():
     """回归：读不到输入值会让计划变空 —— 既不进体力药链也不配次数。"""
     options = [
@@ -587,7 +1399,7 @@ def test_pipeline_wires_the_finish_node():
     assert finish["custom_recognition_param"] == {"expected": "plan:finished"}
     assert finish["custom_action_param"] == {"operation": "finish"}
     # 命中收尾 -> 统一回主页并正常结束，不再重新进入每日探索入口
-    assert finish["next"] == ["通用-返回主页"]
+    assert finish["next"] == ["每日探索_回主界面"]
 
     pending = potion["每日探索_待使用体力药"]
     assert pending["custom_recognition_param"] == {"expected": "potion:pending"}
@@ -604,6 +1416,7 @@ def test_missing_stamina_or_cost_redirects_home_without_clicking():
         ok, recorder, _ = _run("set_sweep_count_by_stamina", session, [105, 0])
         assert ok is True, session
         assert recorder.clicks == [], session
+        assert recorder.swipes == [], session
         assert recorder.overrides == [
             ("每日探索_按体力计算次数", ["每日探索_计划结束收尾"])
         ], session
@@ -616,9 +1429,25 @@ def test_not_enough_stamina_for_one_run_redirects_home():
     )
     assert ok is True
     assert recorder.clicks == []
+    assert recorder.swipes == []
     assert recorder.overrides == [
         ("每日探索_按体力计算次数", ["每日探索_计划结束收尾"])
     ]
+
+
+def test_dialog_stamina_short_of_one_run_takes_the_same_finish_path():
+    # 计划体重力 105（够 3 次），弹窗里的「现在」只有 30 -> 一次都扫不了。
+    # 必须与计划期判定无可扫荡复用同一个收尾函数：返回 True、改线回收尾节点、不点击。
+    ok, recorder, session = _run(
+        "set_sweep_count_by_stamina", dict(BASE, final_stamina=105), [30, 0]
+    )
+    assert ok is True
+    assert recorder.clicks == []
+    assert recorder.swipes == []
+    assert recorder.overrides == [
+        ("每日探索_按体力计算次数", ["每日探索_计划结束收尾"])
+    ]
+    assert session["plan_finished"] == "insufficient_stamina"
 
 
 def test_unreadable_dialog_value_stops_without_blind_clicks():
@@ -627,6 +1456,7 @@ def test_unreadable_dialog_value_stops_without_blind_clicks():
     )
     assert ok is False
     assert recorder.clicks == []
+    assert recorder.swipes == []
 
 
 def test_before_read_unreadable_stops_without_clicking():
@@ -636,6 +1466,7 @@ def test_before_read_unreadable_stops_without_clicking():
     )
     assert ok is False
     assert recorder.clicks == []
+    assert recorder.swipes == []
 
 
 def test_after_not_lower_than_before_is_rejected():
@@ -644,20 +1475,22 @@ def test_after_not_lower_than_before_is_rejected():
         "set_sweep_count_by_stamina", dict(BASE), [105, 200, 200, 200]
     )
     assert ok is False
-    assert recorder.clicks == (
-        [pipeline.SWEEP_MINUS_POINT] * pipeline.SWEEP_RESET_MINUS_CLICKS
-        + [pipeline.SWEEP_PLUS_POINT] * 2   # 归位 + 只点了补点那两下
-    )
+    assert recorder.clicks == []
+    assert recorder.swipes == []
 
 
-def test_stuck_reading_after_a_correction_stops():
-    # 补点后读到的「扫荡后」纹丝不动 -> 按键没生效，停止
-    ok, recorder, _ = _run(
-        "set_sweep_count_by_stamina", dict(BASE), [105, 70, 70, 70]
+def test_zero_selected_count_takes_the_finish_path():
+    # 现在=105、扫荡后=105：次数是 0（一次都扫不了），走同一个收尾，不点击
+    ok, recorder, session = _run(
+        "set_sweep_count_by_stamina", dict(BASE), [105, 105]
     )
-    assert ok is False
-    # 归位 30 下 + 补点 2 下 + 一轮校正 2 下，之后不再继续
-    assert len(recorder.clicks) == pipeline.SWEEP_RESET_MINUS_CLICKS + 4
+    assert ok is True
+    assert recorder.clicks == []
+    assert recorder.swipes == []
+    assert recorder.overrides == [
+        ("每日探索_按体力计算次数", ["每日探索_计划结束收尾"])
+    ]
+    assert session["plan_finished"] == "insufficient_stamina"
 
 
 def test_potion_operation_still_works():
@@ -699,7 +1532,7 @@ def test_sweep_count_step_still_goes_through_double_reward():
     dialog = potion["每日探索_扫荡弹窗已打开"]
     assert dialog["next"] == ["每日探索_按体力计算次数", "每日探索_按次数扫荡"]
     assert dialog["recognition"] == "OCR"
-    assert dialog["expected"] == ["^扫荡$"]
+    assert dialog["expected"] in (["^扫荡$"], ["^.{0,2}扫荡$"])
     # 实测命中框 [188,117,75,32] 左边界与 ROI 齐平（零余量），字符渲染偏移会裁掉「扫」，
     # 故四周各留 12px；标题是固定 UI，扩大后仍只覆盖关卡页的空地图区域，不会误命中
     assert dialog["roi"] == [176, 106, 154, 66]

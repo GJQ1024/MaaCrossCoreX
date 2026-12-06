@@ -1,0 +1,68 @@
+{
+    "礼包_任务": {
+        "recognition": "DirectHit",
+        "next": [
+            "礼包_记忆门禁"
+        ],
+        "focus": "本任务是独立入口，只领商店『礼包 > 每日免费礼包』，付费礼包一律不碰：入口固定为补给站 → 礼包页 → 每日免费档。售价行必须读到「免费」才点购买；读到 ¥/\\$/元/充值 即不买。P-217：只有真正点过 礼包_购买 才允许记完成。",
+        "timeout": 10000,
+        "next_doc": "2026-11-24 P-166：把 1.0.5 并进《领取奖励》的每日免费礼包拆回独立任务，壳里重新有这一行；链路沿用 3.3.1 实机验证节点"
+    },
+    "礼包_记忆门禁": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "task_memory_gate",
+        "custom_action_param": {
+            "task": "FreeGift",
+            "cooldown_minutes": 0,
+            "daily_limit": 1,
+            "refresh_hour": 5
+        },
+        "next": [
+            "领奖_免费礼包段"
+        ],
+        "on_error": [
+            "礼包_今日已领"
+        ],
+        "focus": "本任务自己的每日门禁（FreeGift，每天 1 次、5 点刷新）：放行进礼包段；今天已领则节点失败走 on_error 结束。绝不复用《领取奖励》的那个记忆键，否则会把「领取奖励」记成当天已完成，用户当天真跑领取奖励会被门禁早退。",
+        "timeout": 10000,
+        "next_doc": "P-166 独立记忆键：与本任务一一对应，不与《领取奖励》共享"
+    },
+    "礼包_今日已领": {
+        "recognition": "DirectHit",
+        "focus": "今天已领过，直接结束；不改任何状态（不写记忆、不点任何按钮）。",
+        "timeout": 8000,
+        "next_doc": "门禁 on_error 的终点：终端节点，没有 next"
+    },
+    "礼包_任务完成": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "task_memory_complete",
+        "custom_action_param": {
+            "task": "FreeGift",
+            "cooldown_minutes": 0,
+            "daily_limit": 1,
+            "refresh_hour": 5
+        },
+        "next": [
+            "通用_回主界面并结束"
+        ],
+        "focus": "真领到才记完成：只有 礼包_购买（点完购买、拿到物品）之后的 礼包_退出 在本任务里改道到这里，写 FreeGift 当日记录，再走通用收尾回主界面。价格闸命中、已领取、未确认免费、段跳过四条「没买到」的出口一律不走这里。",
+        "timeout": 10000,
+        "next_doc": "礼包_退出 的改道目标（原本指向《领取奖励》的每日记忆完成节点）。P-217：礼包_退出 的唯一前驱已收敛为 礼包_购买，故本节点可达等价于「真买到过」"
+    },
+    "礼包_未完成": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "task_skip",
+        "custom_action_param": {
+            "reason": "免费礼包本次未确认领到（价格闸拦截付费/售价非免费/已领取/售价读不出/段跳过），不计完成"
+        },
+        "next": [
+            "通用_回主界面并结束"
+        ],
+        "focus": "没确认领到就不记完成：礼包_价格闸（售价是钱）、礼包_已领取（今日已领）、礼包_未确认免费（售价读不出「免费」）、领奖_免费礼包跳过（入口/礼包页没就绪）四条出口在本任务里都改道到这里，记 WARNING 后走通用收尾。",
+        "timeout": 10000,
+        "next_doc": "礼包_价格闸 / 礼包_已领取 / 礼包_未确认免费 / 领奖_免费礼包跳过 四条「没买到」出口的改道目标（原本都指向《领取奖励》的每日记忆完成节点）"
+    }
+}

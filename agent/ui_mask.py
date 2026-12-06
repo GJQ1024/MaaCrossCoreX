@@ -7,7 +7,7 @@
 注册清单：
   ui_mask_probe / ui_button_state / ui_confirm_guard / resource_gate（识别）
   ui_mask_close / ui_mask_snapshot / smart_back / ui_swipe /
-  ui_confirm_cancel / task_skip（动作）
+  ui_confirm_cancel / task_skip / pass_claim / pass_open / task_open（动作）
 
 日志统一 `laa.action`，事件流水 `logs/ui_mask_events.jsonl`。
 """
@@ -50,7 +50,8 @@ SWEEP_ENABLED_BRIGHT = 140
 # 与 my_action.VerifiedClickAction.change_threshold 默认值一致。
 BACK_CHANGE_THRESHOLD = 5.0
 # mainstory _frame_diff 注释口径：diff 明显 >4 视为发生位移。
-SWIPE_STABLE_THRESHOLD = 4.0
+# P-144 起判据（稳定阈值 / 位移阈值 / 取样 ROI）统一在 ui_common 单一来源，这里只是旧引用的别名。
+SWIPE_STABLE_THRESHOLD = ui_common.SWIPE_STABLE_THRESHOLD
 
 CANCEL_WORDS = ("取消", "否")
 OK_WORDS = ("确定", "确认", "是")
@@ -98,11 +99,15 @@ def _event(category: str, preset: str = "", action: str = "", attempt=None,
         log.warning("UI 事件写入失败（不影响主流程）：%s", exc)
 
 
-def _save_frame(context: Context, label: str):
-    """失败留帧到 logs/mask_fail/；cv2 优先（同 store_purchase），PIL 兜底。"""
+def _save_frame(context: Context, label: str, image=None):
+    """失败留帧到 logs/mask_fail/；cv2 优先（同 store_purchase），PIL 兜底。
+
+    image 给了就直接存这一帧（判据用的正是这一帧，避免重新截屏再存一张对不上的图）。
+    """
     try:
         MASK_FAIL_DIR.mkdir(parents=True, exist_ok=True)
-        image = _shot(context)
+        if image is None:
+            image = _shot(context)
         safe = re.sub(r"[^\w\u4e00-\u9fff-]", "_", str(label or "frame"))
         path = MASK_FAIL_DIR / f"{safe}_{time.strftime('%Y%m%d_%H%M%S')}.png"
         try:
@@ -358,7 +363,9 @@ def _resolve_point(context: Context, image, spec: dict):
         if box is None:
             return None
         return int(box[0] + offset[0]), int(box[1] + offset[1])
-    if spec.get("kind") == "template":
+    if spec.get("kind") in ("template", "combo"):
+        # combo 与 template 一样只点识别框中心：combo 的框是右上 X 模板框（P-231：
+        # 绝不点「点击购买」——它在 ROI 下方 [774,579]，离 X 框 [1094,126] 很远）。
         score, box = _template(context, image, spec.get("template"), list(spec.get("roi") or FULL_ROI))
         if box is None or score < TEMPLATE_THRESHOLD:
             return None
@@ -397,6 +404,31 @@ def _probe_preset(context: Context, image, preset: str):
     if spec is None:
         log.error("ui_mask_probe：未登记的遮罩 preset %r", preset)
         return None, {"preset": preset, "error": "unregistered"}
+    if spec.get("kind") == "combo":
+        # P-231 双锚点：标题 OCR 与右上 X 模板必须同时命中才认。
+        # 只有模板会把「物品详情浮卡」误判成促销弹窗（同一颗 X，0.986）。
+        anchor = spec.get("anchor") or {}
+        title, title_box, title_score = _ocr_first_match(
+            context, image, anchor.get("roi") or FULL_ROI,
+            [str(value) for value in (anchor.get("expected") or [])],
+            float(anchor.get("threshold") or OCR_THRESHOLD),
+        )
+        tpl_threshold = float(spec.get("template_threshold") or TEMPLATE_THRESHOLD)
+        tpl_score, tpl_box = _template(
+            context, image, spec.get("template"), spec.get("roi") or FULL_ROI, tpl_threshold
+        )
+        detail = {
+            "preset": preset, "kind": "combo",
+            "title": title, "title_score": round(title_score, 3),
+            "title_box": list(title_box) if title_box else None,
+            "tpl_score": round(tpl_score, 3),
+            "tpl_box": list(tpl_box) if tpl_box else None,
+            "tpl_threshold": tpl_threshold,
+        }
+        if not title or tpl_box is None or tpl_score < tpl_threshold:
+            return None, detail
+        # 返回 X 模板框：点击点由 _resolve_point 取框中心 = 右上 X，绝不落在「点击购买」。
+        return tpl_box, detail
     if spec.get("kind") == "template":
         score, box = _template(
             context, image, spec.get("template"), spec.get("roi") or FULL_ROI, TEMPLATE_THRESHOLD
@@ -635,7 +667,15 @@ class SmartBackAction(CustomAction):
 
 @AgentServer.custom_action("ui_swipe")
 class UiSwipeAction(CustomAction):
-    """按 SWIPE_PRESETS 执行滑动；scroll_top 连续两帧稳定即停。"""
+    """按 SWIPE_PRESETS 执行滑动，并把「滑了但没有位移」判成失败（P-144）。
+
+    判据：滑动前后在 spec["diff_roi"]（缺省整帧）上比 frame_diff，结果交给 ui_common.swipe_verdict。
+    - require_move 的预设（slow_left_verified）：位移 < SWIPE_MOVE_THRESHOLD ⇒ diag.fail + 留帧 +
+      return False，pipeline 走本节点 on_error（深塔：→左滑2→活动卡未找到 abort），不再
+      「动作返回成功但画面零变化」；
+    - 其余预设（slow_left / scroll_top）：只记录判据结果，控制流不变（共用节点要单独评估爆炸半径）；
+    - stop_on_stable 的预设：连续两帧稳定即停。
+    """
 
     def run(self, context: Context, argv: CustomAction.RunArg) -> bool:
         param = _param(argv)
@@ -650,6 +690,8 @@ class UiSwipeAction(CustomAction):
         duration = int(spec["duration"])
         repeat = max(1, int(spec.get("repeat") or 1))
         stable_stop = bool(spec.get("stop_on_stable"))
+        require_move = bool(spec.get("require_move"))
+        roi = spec.get("diff_roi")
         stable_hits = 0
         count = 0
         for index in range(repeat):
@@ -658,18 +700,37 @@ class UiSwipeAction(CustomAction):
                 int(begin[0]), int(begin[1]), int(end[0]), int(end[1]), duration
             ).wait()
             time.sleep(0.8)
-            diff = ui_common.frame_diff(before, _shot(context))
+            after = _shot(context)
+            diff = ui_common.frame_diff_roi(before, after, roi)
+            ok, label = ui_common.swipe_verdict(spec, diff)
             count += 1
-            stable = diff < SWIPE_STABLE_THRESHOLD
-            log.info("滑动[%s] 第%d次 画面差 %.2f 稳定=%s", preset, count, diff, stable)
-            _event("swipe", preset, "swipe", index + 1, count,
-                   "stable" if stable else "moved", f"diff={diff:.2f}")
+            log.info(
+                "滑动[%s] 第%d次 画面差 %.2f（取样=%s）判据=%s",
+                preset, count, diff, roi or "整帧", label,
+            )
+            _event("swipe", preset, "swipe", index + 1, count, label,
+                   f"diff={diff:.2f} roi={roi or 'full'} begin={begin}")
+            if not ok:
+                # 「动作成功但无状态变化」= 不可判定，必须转成明确失败走 on_error（项目约定：先 diag.fail）
+                frame = _save_frame(context, f"swipe_{preset}_ineffective", image=after)
+                diag.fail(
+                    True,
+                    f"滑动[{preset}] 无可观测位移：{roi or '整帧'} 画面差 {diff:.2f}"
+                    f" < 阈值 {ui_common.SWIPE_MOVE_THRESHOLD}",
+                    expect=(
+                        f"滑动前后 {roi or '整帧'} 应有位移（实机真位移 13.17 / 无效 0.00）；"
+                        f"起点 {begin} 落在卡行留白或手势被吞即为此现场"
+                    ),
+                    frame=frame,
+                    step="ui_swipe",
+                )
+                return False
             if stable_stop:
-                stable_hits = stable_hits + 1 if stable else 0
+                stable_hits = stable_hits + 1 if diff < ui_common.SWIPE_STABLE_THRESHOLD else 0
                 if stable_hits >= 2:
                     log.info("滑动[%s] 连续两帧稳定，提前停止（共%d次）", preset, count)
                     break
-        log.info("滑动[%s] 结束，共%d次", preset, count)
+        log.info("滑动[%s] 结束，共%d次（require_move=%s）", preset, count, require_move)
         return True
 
 
@@ -919,6 +980,476 @@ def _guard_clock_box(context: Context, image):
         return None
     best = getattr(result, "best_result", None) if result else None
     return _box_xywh(getattr(best, "box", None)) if best is not None else None
+
+
+PASS_CLAIM_STATE = {"claimed": 0, "stages": []}
+
+
+def _pass_claim_pending(items):
+    """行内是否还有「领取」可点（排除「已领取」「全部领取」这类常驻/已完成文案）。"""
+    box, text = _find_text_box(
+        items, ["领取"], exclude=("已领取", "全部领取", "领取奖励", "已全部领取")
+    )
+    return box, text
+
+
+PASS_CLAIM_PAGE_TABS = ("每日任务", "每周任务", "本期任务")
+_PASS_CLAIM_ROW_EXCLUDE = ("已领取", "已全部领取", "全部领取")
+
+
+def _pass_claim_row(items):
+    """行内可点的「领取/领取奖励」（排除常驻的「全部领取」与已完成的「已领取」）。"""
+    return _find_text_box(items, ["领取"], exclude=_PASS_CLAIM_ROW_EXCLUDE)
+
+
+def _pass_claim_page_visible(items):
+    """任务面板还在吗：三个阶段页签任一可见即算在（被关掉时只剩勘探指南等背景）。"""
+    text = "".join(t.replace(" ", "") for t, _ in items)
+    return any(tab in text for tab in PASS_CLAIM_PAGE_TABS)
+
+
+# 任务抽屉（阶段页签所在面板）的右边界实测值，来源：2026-11-26 17:34:03 事故帧
+# dist/B/screenshots/2026-11-26/领取奖励/173403-218.png —— 抽屉占 x≈168–1122，抽屉内
+# 可读元素最右是行按钮右缘 1032；抽屉外等级页右栏的常驻「全部领取」box=(1130,304,91,28)
+# 整个落在 1122 之外。点击点的 x 超过这个边界，就说明点到抽屉外的等级页上去了
+# （17:34 事故：点它既没领到奖，又把抽屉点关，随后 通行证_切每周 找不到页签 20s 超时）。
+PASS_CLAIM_PANEL_RIGHT = 1122
+
+
+def _pass_claim_panel_right(items, fallback=PASS_CLAIM_PANEL_RIGHT):
+    """任务抽屉右边界：用抽屉内部才有的可读元素推导，读不到时退回实测常量。
+
+    锚点 = 阶段页签 + 任何「领取/已领取/领取奖励」类文案（都是抽屉内的行内元素），
+    但常驻「全部领取」自己不算锚点——否则它会给自己的穿透命中放行。
+    推导值再与实测常量取小：宁可把边界判窄（多拦），也不许点穿到抽屉外。
+    """
+    anchors = []
+    for text, box in items:
+        if box is None:
+            continue
+        norm = str(text).replace(" ", "")
+        if "全部领取" in norm:
+            continue
+        if "领取" in norm or any(tab in norm for tab in PASS_CLAIM_PAGE_TABS):
+            anchors.append(box)
+    if not anchors:
+        return fallback
+    try:
+        right = max(int(box[0]) + int(box[2]) for box in anchors)
+    except (TypeError, IndexError, ValueError):
+        return fallback
+    if right <= 0:
+        return fallback
+    return min(right, fallback)
+
+
+def _pass_claim_choice(items):
+    """选本轮要点的目标 → (box, text, reason)，reason ∈ row/batch/batch_outside/none。
+
+    行内优先（P-221）：抽屉打开时，行内的「领取奖励」才是真正的领奖入口；等级页右栏那个
+    常驻「全部领取」在抽屉外，点它会穿透过去把抽屉关掉。旧代码无条件优先 batch
+    （2026-11-26 17:32 run 因此 20s 超时失败）。
+    行内没有可点目标时才退回常驻按钮，且抽屉可见时还要过右边界护栏。
+    """
+    row_box, row_text = _pass_claim_row(items)
+    if row_box is not None:
+        return row_box, row_text, "row"
+    batch_box, batch_text = _find_text_box(items, ["全部领取"])
+    if batch_box is None:
+        return None, "", "none"
+    if _pass_claim_page_visible(items):
+        point_x = int(batch_box[0]) + int(batch_box[2]) // 2
+        if point_x > _pass_claim_panel_right(items):
+            return None, "", "batch_outside"
+    return batch_box, batch_text, "batch"
+
+
+@AgentServer.custom_action("pass_claim")
+class PassClaimAction(CustomAction):
+    """通行证领奖：整屏找「全部领取/领取奖励」→ 点 → 用「获得物品」弹窗做阳性复核。
+
+    为什么不用 OCR 节点自己点（P-122）：
+      1. 2026-11-20 14:25 事故帧离线 OCR 实测「全部领取」box=(1130,304,91,28)，
+         而节点 roi=[760,190,280,330] 只覆盖 x 760–1040，按钮整个在 ROI 外 ⇒ 恒不命中，
+         10s 超时后沿 on_error 被吞、任务仍判 succeeded。改 ROI 只是把坑推到下次改版，
+         故整屏按文字找，不写死位置。
+      2. 「全部领取」是常驻元素（任务行全是「已领取」时仍在），存在性不能证明还有可领；
+         唯一的阳性证据是点完弹「获得物品」。
+    返回值恒 True：无论领到还是没得领都让链路继续，避免半路中断导致 task_memory 不写完成、
+    resource_stats 前后配对失败（那会变成统计里的「中断」）。没领到时写
+    skipped/unconfirmed 事件 + diag.judge，不再静默成功。
+    """
+
+    def run(self, context: Context, argv: CustomAction.RunArg) -> bool:
+        param = _param(argv)
+        stage = str(param.get("stage") or "通行证领奖")
+        labels = [str(v) for v in (param.get("labels") or ["全部领取", "领取奖励"])]
+        rounds = max(1, int(param.get("max_rounds") or 6))
+        settle = max(0.2, float(param.get("settle") or 1.2))
+        if param.get("first"):
+            PASS_CLAIM_STATE["claimed"] = 0
+            PASS_CLAIM_STATE["stages"] = []
+        already = PASS_CLAIM_STATE["claimed"] > 0
+        claimed = 0
+        clicks = 0
+        last = "nothing"
+        pending_seen = False
+        for round_no in range(1, rounds + 1):
+            image = _shot(context)
+            items = _ocr_items(context, image, FULL_ROI)
+            box, text, reason = _pass_claim_choice(items)
+            pending_box, pending_text = _pass_claim_pending(items)
+            if pending_box is not None:
+                pending_seen = True
+            if reason == "none":
+                last = "nothing"
+                log.info("[领奖] %s 第%d轮：整屏未见 %s，视为无可领", stage, round_no,
+                         "/".join(labels))
+                _event("claim", "pass_claim", "probe", round_no, claimed, last,
+                       f"labels={labels} reason={reason} clicks={clicks}")
+                break
+            if reason != "row":
+                # 行内没有可点的「领取」时，常驻的「全部领取」也不能点：没有可领内容时
+                # 点它会直接关掉任务面板，后续 通行证_切本/每周 就认不出页签而判 Failed
+                # （2026-11-25 19:06 实机复现）；抽屉开着时它更可能落在抽屉外被穿透。
+                batch_box, _ = _find_text_box(items, ["全部领取"])
+                last = "stop_after_claim" if claimed else "no_claimable"
+                log.info("[领奖] %s 第%d轮：行内无「领取」可点（reason=%s, batch=%s）"
+                         "⇒ 不点常驻「全部领取」", stage, round_no, reason, batch_box)
+                _event("claim", "pass_claim", "probe", round_no, claimed, last,
+                       f"reason={reason} batch={batch_box} clicks={clicks}")
+                break
+            x, y, w, h = box
+            point = (x + w // 2, y + h // 2)
+            context.tasker.controller.post_click(point[0], point[1]).wait()
+            clicks += 1
+            log.info("[领奖] %s 第%d轮：点「%s」@(%d,%d) box=%s", stage, round_no, text,
+                     point[0], point[1], box)
+            _event("claim", "pass_claim", "click", round_no, claimed, "clicked",
+                   f"text={text} point={point} box={box}")
+            time.sleep(settle)
+            after = _shot(context)
+            popup_box, popup_detail = _probe_preset(context, after, "item_popup")
+            if popup_box is None:
+                last = "unconfirmed" if pending_seen else "no_claimable"
+                if already or not pending_seen:
+                    log.info("[领奖] %s 第%d轮：点后无弹窗（%s），继续后续阶段", stage, round_no, last)
+                else:
+                    log.warning("[领奖] %s 第%d轮：行内仍有「%s」可点，但点「%s」后无弹窗 ⇒ 未领到，"
+                                "不判失败（避免打断后续阶段与统计配对）", stage, round_no,
+                                pending_text, text)
+                _event("claim", "pass_claim", "verify", round_no, claimed, last,
+                       f"text={text} pending={pending_text} {popup_detail}")
+                diag.judge("领奖[%s] 点击后有奖励入包" % stage, "出现「获得物品」弹窗", last,
+                           ok=not pending_seen, detail=f"point={point} box={box}")
+                break
+            ok, detail = _close_mask(context, "item_popup", ui_common.MASK_SPECS["item_popup"])
+            claimed += 1
+            PASS_CLAIM_STATE["claimed"] += 1
+            if stage not in PASS_CLAIM_STATE["stages"]:
+                PASS_CLAIM_STATE["stages"].append(stage)
+            log.info("[领奖] %s 第%d轮：领到第%d次（弹窗关闭=%s）", stage, round_no, claimed, ok)
+            _event("claim", "pass_claim", "claimed", round_no, claimed, "claimed",
+                   f"text={text} popup_closed={ok} {detail}")
+            diag.judge("领奖[%s] 点击后有奖励入包" % stage, "出现「获得物品」弹窗",
+                       str(popup_detail), ok=True, detail=f"point={point} box={box}")
+            last = "claimed"
+        if claimed:
+            diag.done("领奖[%s]" % stage, "领到 %d 次，点击 %d 次" % (claimed, clicks))
+            log.info("[领奖] %s 完成：领到 %d 次，点击 %d 次", stage, claimed, clicks)
+            return True
+        diag.judge("领奖[%s] 有可领" % stage, "存在可领内容并点出弹窗",
+                   last, ok=(last == "nothing"),
+                   detail=f"clicks={clicks} pending_seen={pending_seen} stage={stage}")
+        _event("claim", "pass_claim", "skip", None, 0, last, f"stage={stage} clicks={clicks}")
+        log.info("[领奖] %s 无可领（%s），点击 %d 次", stage, last, clicks)
+        return True
+
+
+PASS_OPEN_ENTRY = ("勘探指南",)
+PASS_OPEN_PAGE_MARKERS = ("基础勘探", "高级勘探")
+PASS_OPEN_MAIN_MARKERS = ("出击", "基地")
+# 入口只在左栏找：主界面横幅/活动图标里也可能出现「勘探指南」字样。
+PASS_OPEN_LEFT_ROI = (0, 40, 320, 430)
+PASS_OPEN_SWIPE = (120, 560, 120, 240, 400)
+
+
+def _pass_open_texts(items) -> str:
+    return "".join(str(t).replace(" ", "") for t, _ in items)
+
+
+def _pass_open_page(items) -> bool:
+    """页面判据：勘探指南页的「基础勘探/高级勘探」任一出现。"""
+    text = _pass_open_texts(items)
+    return any(marker in text for marker in PASS_OPEN_PAGE_MARKERS)
+
+
+def _pass_open_entry(items, entry=PASS_OPEN_ENTRY):
+    """左栏里的通行证入口框（按 y 取最靠上一处）；找不到返回 (None, "")。"""
+    x0, y0, w0, h0 = PASS_OPEN_LEFT_ROI
+    hits = []
+    for text, box in items:
+        raw = str(text)
+        if not any(word in raw for word in entry):
+            continue
+        x, y, w, h = box
+        if not (x0 <= x <= x0 + w0):
+            continue
+        if not (y0 <= y <= y0 + h0):
+            continue
+        hits.append((y, (x, y, w, h), raw))
+    if not hits:
+        return None, ""
+    _, box, raw = min(hits, key=lambda item: item[0])
+    return box, raw
+
+
+@AgentServer.custom_action("pass_open")
+class PassOpenAction(CustomAction):
+    """打开通行证（勘探指南）并用页面文案复核，替代「OCR 点入口 + JumpBack 兜底」。
+
+    2026-11-25 实机两条证据（P-122 追查）：
+      1. 冷启动后主界面左栏顶部多出「公告」项，把「勘探指南」挤出老 ROI [0,80,160,80]
+         ⇒ 老节点只读到「·公告」，入口恒不命中；
+      2. 老节点 on_error=[JumpBack]子任务_进入首页 在失败时回跳启动链、再回入口，
+         形成 10 分钟无进展死循环（每轮 ~15s，任务既不成功也不结束）。
+    本动作：整屏 OCR 后在左栏宽 ROI 找入口（不写死 y）→ 点 → 用「基础勘探/高级勘探」
+    确认页面到位；找不到入口先滑左栏（max_swipes 次），非主界面时才按一次返回。
+    仍失败：留帧 + diag.fail + 返回 False —— 配套节点不写 on_error，让任务明确判失败，
+    不再静默死循环。
+    """
+
+    def run(self, context: Context, argv: CustomAction.RunArg) -> bool:
+        param = _param(argv)
+        label = str(param.get("label") or getattr(argv, "node_name", "") or "pass_open")
+        entry = [str(v) for v in (param.get("entry") or list(PASS_OPEN_ENTRY))]
+        attempts = max(1, int(param.get("max_attempts") or 3))
+        swipes = max(0, int(param.get("max_swipes") or 2))
+        settle = max(0.2, float(param.get("settle") or 1.8))
+        polls = max(1, int(param.get("polls") or 4))
+        poll_wait = max(0.2, float(param.get("poll_wait") or 1.2))
+        clicks = 0
+        log.info("通行证入口[%s] 开始：最多 %d 轮", label, attempts)
+        for attempt in range(1, attempts + 1):
+            image = _shot(context)
+            items = _ocr_items(context, image, FULL_ROI)
+            if _pass_open_page(items):
+                log.info("通行证入口[%s] 第%d轮：已在勘探指南页（点击 %d 次）", label, attempt, clicks)
+                _event("pass_open", label, "probe", attempt, clicks, "page", "基础勘探/高级勘探命中")
+                diag.done("通行证入口[%s]" % label, "已在勘探指南页（点击 %d 次）" % clicks)
+                return True
+            box, text = _pass_open_entry(items, entry)
+            if box is not None:
+                x, y, w, h = box
+                point = (x + w // 2, y + h // 2)
+                context.tasker.controller.post_click(point[0], point[1]).wait()
+                clicks += 1
+                log.info("通行证入口[%s] 第%d轮：点「%s」@(%d,%d) box=%s", label, attempt,
+                         text, point[0], point[1], box)
+                _event("pass_open", label, "click", attempt, clicks, "clicked",
+                       f"text={text} point={point} box={box}")
+                time.sleep(settle)
+                # 勘探指南页有 2~4s 的入场动画：点完单拍一张常扑空（2026-11-25 19:41 实测
+                # 3 轮里最后一拍还是过渡帧，收尾留帧时才看到页面），故按 polls 次轮询。
+                for poll in range(1, polls + 1):
+                    after = _shot(context)
+                    if _pass_open_page(_ocr_items(context, after, FULL_ROI)):
+                        log.info("通行证入口[%s] 第%d轮：点后第%d次轮询确认已在勘探指南页",
+                                 label, attempt, poll)
+                        _event("pass_open", label, "probe", attempt, clicks, "page",
+                               f"poll={poll}")
+                        diag.done("通行证入口[%s]" % label,
+                                  "点击 %d 次后进入勘探指南页（轮询 %d 次）" % (clicks, poll))
+                        return True
+                    time.sleep(poll_wait)
+                continue
+            text_all = _pass_open_texts(items)
+            on_main = all(marker in text_all for marker in PASS_OPEN_MAIN_MARKERS)
+            if on_main and swipes > 0:
+                swipes -= 1
+                bx, by, ex, ey, dur = PASS_OPEN_SWIPE
+                log.info("通行证入口[%s] 第%d轮：主界面左栏未见入口 ⇒ 滑左栏（剩 %d 次）",
+                         label, attempt, swipes)
+                _event("pass_open", label, "swipe", attempt, clicks, "swipe",
+                       f"begin=({bx},{by}) end=({ex},{ey})")
+                context.tasker.controller.post_swipe(bx, by, ex, ey, dur).wait()
+                time.sleep(0.8)
+                continue
+            if not on_main:
+                log.info("通行证入口[%s] 第%d轮：既不在通行证页也不在主界面 ⇒ 按一次返回",
+                         label, attempt)
+                _event("pass_open", label, "back", attempt, clicks, "back", "非主界面")
+                context.tasker.controller.post_press_key(4).wait()
+                time.sleep(1.4)
+                continue
+            log.info("通行证入口[%s] 第%d轮：主界面左栏未见「%s」，重试（剩 %d 轮）",
+                     label, attempt, "/".join(entry), attempts - attempt)
+            _event("pass_open", label, "probe", attempt, clicks, "no_entry", str(items)[:160])
+            if attempt >= attempts:
+                break
+        frame = _save_frame(context, "pass_open_%s" % label)
+        diag.fail(True,
+                  "通行证入口[%s] 打不开：%d 轮内未见「%s」或页面未到位（点击 %d 次）"
+                  % (label, attempts, "/".join(entry), clicks),
+                  expect="主界面左栏出现「勘探指南」，点击后出现「基础勘探/高级勘探」",
+                  frame=frame, step="pass_open")
+        _event("pass_open", label, "result", attempts, clicks, "failed",
+               f"entry={entry} frame={frame}")
+        log.warning("通行证入口[%s] 失败：%d 轮、点击 %d 次（留帧 %s）", label, attempts, clicks, frame)
+        return False
+
+
+TASK_OPEN_ENTRY = ("任务",)
+TASK_OPEN_PAGE_MARKERS = ("日常", "周常")
+TASK_OPEN_MAIN_MARKERS = ("出击", "基地")
+# 底部功能栏整条（基地/任务/编队/队员/构建/补给站）：老 ROI [640,600,120,100] 只罩住
+# 「基地」与「任务」两格，底栏被左侧活动栏或弹窗遮住时入口就恒不命中（P-200）。
+TASK_OPEN_BOTTOM_ROI = (520, 600, 360, 110)
+# 左侧活动栏展开会遮挡底栏：点屏幕中部空白处收起（同 启动游戏.json 首页标志2 的落点）。
+TASK_OPEN_COLLAPSE_POINT = (637, 407)
+TASK_OPEN_EXIT_TEXTS = ("确认退出", "退出游戏")
+TASK_OPEN_EXIT_CANCEL = (555, 404)
+
+
+def _task_open_texts(items) -> str:
+    return "".join(str(t).replace(" ", "") for t, _ in items)
+
+
+def _task_open_page(items) -> bool:
+    """页面判据：任务页左栏「日常/周常」页签任一出现。"""
+    text = _task_open_texts(items)
+    return any(marker in text for marker in TASK_OPEN_PAGE_MARKERS)
+
+
+def _task_open_entry(items, entry=TASK_OPEN_ENTRY, roi=TASK_OPEN_BOTTOM_ROI):
+    """底部功能栏里的入口框；多处命中时优先文字精确等于入口词的那一处。
+
+    主界面横幅/提示里也会出现「任务」二字（如「完成任务可退还大量培养素材」），
+    精确匹配优先可避免点到横幅；仍无精确命中时按 y 取最靠下的一处（底栏在最下）。
+    """
+    x0, y0, w0, h0 = roi
+    hits = []
+    for text, box in items:
+        raw = str(text)
+        flat = raw.replace(" ", "")
+        if not any(word in flat for word in entry):
+            continue
+        x, y, w, h = box
+        if not (x0 <= x <= x0 + w0 and y0 <= y <= y0 + h0):
+            continue
+        exact = 0 if flat in entry else 1
+        hits.append((exact, -int(y), (x, y, w, h), raw))
+    if not hits:
+        return None, ""
+    hits.sort()
+    _, _, box, raw = hits[0]
+    return box, raw
+
+
+@AgentServer.custom_action("task_open")
+class TaskOpenAction(CustomAction):
+    """打开每日任务页并用「日常/周常」页签复核，替代「OCR 点入口 + JumpBack 兜底」。
+
+    P-200（2026-11-25）：老节点 领奖_进每日任务 = OCR expected ["任务"] roi
+    [640,600,120,100] + on_error=[JumpBack]子任务_进入首页。底栏被左侧活动栏/弹窗
+    遮住时入口恒不命中，超时后回跳启动链再回入口，与 P-122 的 领奖_进通行证 同型的
+    无进展死循环（任务既不成功也不结束）。
+    本动作：整屏 OCR 在底栏宽 ROI 找入口 → 点 → 轮询「日常/周常」确认页面到位；
+    入口被遮时先点中部空白收起左侧活动栏；出现「确认退出?」先点取消；只有确认不在
+    主界面时才按一次返回。仍失败：留帧 + diag.fail + 返回 False —— 配套节点不写
+    on_error，让任务明确判失败，不再静默死循环。
+    """
+
+    def run(self, context: Context, argv: CustomAction.RunArg) -> bool:
+        param = _param(argv)
+        label = str(param.get("label") or getattr(argv, "node_name", "") or "task_open")
+        entry = [str(v) for v in (param.get("entry") or list(TASK_OPEN_ENTRY))]
+        try:
+            roi = [int(v) for v in (param.get("entry_roi") or list(TASK_OPEN_BOTTOM_ROI))]
+        except (TypeError, ValueError):
+            roi = list(TASK_OPEN_BOTTOM_ROI)
+        attempts = max(1, int(param.get("max_attempts") or 3))
+        settle = max(0.2, float(param.get("settle") or 1.6))
+        polls = max(1, int(param.get("polls") or 4))
+        poll_wait = max(0.2, float(param.get("poll_wait") or 1.0))
+        collapses = max(0, int(param.get("max_collapses") or 1))
+        clicks = 0
+        backs = 0
+        image = None
+        log.info("任务入口[%s] 开始：最多 %d 轮", label, attempts)
+        for attempt in range(1, attempts + 1):
+            image = _shot(context)
+            items = _ocr_items(context, image, FULL_ROI)
+            text_all = _task_open_texts(items)
+            if _task_open_page(items):
+                log.info("任务入口[%s] 第%d轮：已在任务页（点击 %d 次）", label, attempt, clicks)
+                _event("task_open", label, "probe", attempt, clicks, "page", "日常/周常命中")
+                diag.done("任务入口[%s]" % label, "已在任务页（点击 %d 次）" % clicks)
+                return True
+            if any(token in text_all for token in TASK_OPEN_EXIT_TEXTS):
+                cx, cy = TASK_OPEN_EXIT_CANCEL
+                context.tasker.controller.post_click(cx, cy).wait()
+                log.info("任务入口[%s] 第%d轮：先关「确认退出?」（点取消 @(%d,%d)）",
+                         label, attempt, cx, cy)
+                _event("task_open", label, "cancel_exit", attempt, clicks, "cancel",
+                       "点(%d,%d)" % (cx, cy))
+                time.sleep(1.2)
+                continue
+            box, text = _task_open_entry(items, entry, roi)
+            if box is not None:
+                x, y, w, h = box
+                point = (x + w // 2, y + h // 2)
+                context.tasker.controller.post_click(point[0], point[1]).wait()
+                clicks += 1
+                log.info("任务入口[%s] 第%d轮：点「%s」@(%d,%d) box=%s", label, attempt,
+                         text, point[0], point[1], box)
+                _event("task_open", label, "click", attempt, clicks, "clicked",
+                       "text=%s point=%s box=%s" % (text, point, box))
+                time.sleep(settle)
+                for poll in range(1, polls + 1):
+                    after = _shot(context)
+                    if _task_open_page(_ocr_items(context, after, FULL_ROI)):
+                        log.info("任务入口[%s] 第%d轮：点后第%d次轮询确认已在任务页",
+                                 label, attempt, poll)
+                        _event("task_open", label, "probe", attempt, clicks, "page",
+                               "poll=%d" % poll)
+                        diag.done("任务入口[%s]" % label,
+                                  "点击 %d 次后进入任务页（轮询 %d 次）" % (clicks, poll))
+                        return True
+                    time.sleep(poll_wait)
+                continue
+            on_main = all(marker in text_all for marker in TASK_OPEN_MAIN_MARKERS)
+            if on_main and collapses > 0:
+                collapses -= 1
+                cx, cy = TASK_OPEN_COLLAPSE_POINT
+                context.tasker.controller.post_click(cx, cy).wait()
+                log.info("任务入口[%s] 第%d轮：底栏未见入口 ⇒ 点中部空白收起活动栏 @(%d,%d)",
+                         label, attempt, cx, cy)
+                _event("task_open", label, "collapse", attempt, clicks, "collapse",
+                       "point=(%d,%d)" % (cx, cy))
+                time.sleep(0.8)
+                continue
+            if not on_main:
+                backs += 1
+                context.tasker.controller.post_press_key(4).wait()
+                log.info("任务入口[%s] 第%d轮：既不在任务页也不在主界面 ⇒ 按一次返回",
+                         label, attempt)
+                _event("task_open", label, "back", attempt, clicks, "back", "非主界面")
+                time.sleep(1.4)
+                continue
+            log.info("任务入口[%s] 第%d轮：主界面底栏未见「%s」，重试（剩 %d 轮）", label,
+                     attempt, "/".join(entry), attempts - attempt)
+            _event("task_open", label, "probe", attempt, clicks, "no_entry", text_all[:160])
+        frame = _save_frame(context, "task_open_%s" % label, image)
+        diag.fail(True,
+                  "任务入口[%s] 打不开：%d 轮内未见「%s」或页面未到位（点击 %d 次、返回 %d 次）"
+                  % (label, attempts, "/".join(entry), clicks, backs),
+                  expect="主界面底栏出现「任务」，点击后出现「日常/周常」页签",
+                  frame=frame, step="task_open")
+        _event("task_open", label, "result", attempts, clicks, "failed",
+               "entry=%s frame=%s" % (entry, frame))
+        log.warning("任务入口[%s] 失败：%d 轮、点击 %d 次（留帧 %s）", label, attempts, clicks, frame)
+        return False
 
 
 @AgentServer.custom_action("ensure_main")

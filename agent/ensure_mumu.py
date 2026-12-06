@@ -774,6 +774,25 @@ def _normalize_screencap(value):
     return current or SCREENCAP_ALL_METHODS
 
 
+def _coerce_input_methods(value):
+    """把 AdbDevice.InputMethods 归一成 MFA 能吃的形状。
+
+    MFA 写回配置时用的是枚举名（2026-11-24 实测 "Default"；另有 "All"/"Adb" 等），
+    旧实现直接 int() 会抛 ValueError: invalid literal for int() with base 10: 'Default'，
+    整条 pretask 以退出码 1 结束、任务队列当场中止。名字原样保留，数字/数字串转 int。
+    """
+    if isinstance(value, bool):
+        return 4
+    if isinstance(value, int):
+        return value
+    text = str(value or "").strip()
+    if text.isdigit():
+        return int(text)
+    if text:
+        return text
+    return 4
+
+
 def update_instance(path, instance, adb, serial, root, index):
     if not path:
         log(f"无法写回 MFA：实例配置路径为空（serial={serial}）")
@@ -790,7 +809,8 @@ def update_instance(path, instance, adb, serial, root, index):
         # 只剩 Extras 可用，首次截图失败直接落到"任务已全部完成"（9 秒假完成）。
         # 这里把"仅 Extras"归一为全方法位掩码，让连接自动回退到其它截图方式。
         "ScreencapMethods": _normalize_screencap(old.get("ScreencapMethods")),
-        "InputMethods": int(old.get("InputMethods") or 4),
+        # 枚举名（"Default"/"All"…）原样保留，别 int() 崩掉整条 pretask（P-193）。
+        "InputMethods": _coerce_input_methods(old.get("InputMethods")),
         "Config": "{}",
         "AgentPath": old.get("AgentPath") or "./MaaAgentBinary",
     }

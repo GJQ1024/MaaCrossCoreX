@@ -19,18 +19,42 @@
       "enabled": true,
       "balance_floor": 0,
       "evidence": "2026-11-05 19:14 实机：货币=金币（右上图标，余额 1312178），刷新 10:45:43，10 件芯片箱均剩余 1",
+      "source_rule": "只收「获取来源只有商店（每日商店/限时贸易所、角斗场商店兑换）」的芯片箱：凡主线可刷、或周末嵌合可刷、或镜像竞技独有的一律不进白名单（2026-11-25 用户口径）；核对依据见 docs/decisions-限时贸易芯片箱白名单-20261125.md",
+      "chip_types": [
+        "装填",
+        "精力",
+        "连击",
+        "痛击",
+        "扩大",
+        "重击",
+        "特防"
+      ],
+      "chip_rarities": ["R4", "R5"],
       "items": [
-        { "name": "R4征服芯片箱", "enabled": false, "currency": "ingame", "max_price": 14000 },
-        { "name": "R5钝化芯片箱", "enabled": false, "currency": "ingame", "max_price": 120000 },
-        { "name": "R4神速芯片箱", "enabled": false, "currency": "ingame", "max_price": 20000 },
-        { "name": "R4痛击芯片箱", "enabled": false, "currency": "ingame", "max_price": 20000 },
-        { "name": "R5蓄能芯片箱", "enabled": false, "currency": "ingame", "max_price": 120000 },
-        { "name": "R4屏障芯片箱", "enabled": false, "currency": "ingame", "max_price": 20000 },
         { "name": "R4装填芯片箱", "enabled": false, "currency": "ingame", "max_price": 20000 },
-        { "name": "R4乘风芯片箱", "enabled": false, "currency": "ingame", "max_price": 20000 },
-        { "name": "R5光幕芯片箱", "enabled": false, "currency": "ingame", "max_price": 108000 },
-        { "name": "R4神威芯片箱", "enabled": false, "currency": "ingame", "max_price": 20000 }
-      ]
+        { "name": "R4痛击芯片箱", "enabled": false, "currency": "ingame", "max_price": 20000 }
+      ],
+      "unseen_shelf_types": [
+        "精力",
+        "连击",
+        "扩大",
+        "重击",
+        "特防"
+      ],
+      "excluded_by_source_rule": {
+        "R4征服芯片箱": "主线0-1至0-8 可刷",
+        "R5钝化芯片箱": "主线2-9至2-17 可刷",
+        "R4神速芯片箱": "主线3-19至3-21、周一周末刷链接嵌合",
+        "R5蓄能芯片箱": "每日商店 + 主线6-10至6-19（来源不唯一）",
+        "R4屏障芯片箱": "主线2-1至2-8、周五周末刷矛盾嵌合",
+        "R4乘风芯片箱": "每日商店 + 主线4-20至4-22（来源不唯一）",
+        "R5光幕芯片箱": "主线5-12至5-22 可刷",
+        "R4神威芯片箱": "每日商店 + 主线6-1至6-9（来源不唯一）",
+        "R4穿甲芯片箱": "每日商店 + 周二周末刷体魄嵌合（来源不唯一）",
+        "R4重伤芯片箱": "每日商店 + 主线4-1至4-9（来源不唯一）",
+        "R4协击芯片箱": "镜像竞技商店获取（不在限时贸易所）",
+        "R4反击芯片箱": "镜像竞技商店获取（不在限时贸易所）"
+      }
     },
     "wtrade_rare": {
       "name": "万物贸易所-罕见星尘区",
@@ -108,13 +132,13 @@
       "balance_floor": 0,
       "evidence": "2026-11-05 19:17 实机：镜像竞技页「商店兑换」(267,655)；货币=演习积分（蓝白六边形，余额 3752）；刷新 3天07:42:43",
       "items": [
-        { "name": "虫洞传说星尘", "enabled": false, "currency": "ingame", "price": null, "max_price": 5000 },
+        { "name": "虫洞传说星尘", "name_suffix": "传说星尘", "enabled": false, "currency": "ingame", "price": null, "max_price": 5000 },
         { "name": "传说星尘券x5", "enabled": false, "currency": "ingame", "price": null, "max_price": 500 },
         { "name": "构建蓝图", "enabled": false, "currency": "ingame", "price": null, "max_price": 1500 },
         { "name": "燃料x120", "enabled": false, "currency": "ingame", "price": null, "max_price": 900 },
         { "name": "R4协击芯片箱", "enabled": false, "currency": "ingame", "price": null, "max_price": 300 },
         { "name": "星币x500", "enabled": false, "currency": "ingame", "price": null, "max_price": 100 },
-        { "name": "虫洞罕见星尘", "enabled": false, "currency": "ingame", "price": null, "max_price": 1500 },
+        { "name": "虫洞罕见星尘", "name_suffix": "罕见星尘", "enabled": false, "currency": "ingame", "price": null, "max_price": 1500 },
         { "name": "罕见星尘券x20", "enabled": false, "currency": "ingame", "price": null, "max_price": 100 },
         { "name": "武装技能训练III", "enabled": false, "currency": "ingame", "price": null, "max_price": 1500 },
         { "name": "破碎程式x50", "enabled": false, "currency": "ingame", "price": null, "max_price": 500 },

@@ -21,7 +21,7 @@ _AGENT_DIR = Path(__file__).resolve().parent.parent / "agent"
 if str(_AGENT_DIR) not in sys.path:
     sys.path.insert(0, str(_AGENT_DIR))
 
-from resource_stats import jsonl_path, RESOURCES  # noqa: E402
+from resource_stats import jsonl_path, resolve_account_id, RESOURCES  # noqa: E402
 
 CSV_HEADERS = [
     "ts", "account", "task", "run_id", "phase",
@@ -109,11 +109,7 @@ def main():
 
 
 def _default_account() -> str:
-    import os
-    configured = os.environ.get("MAA_INSTANCE_CONFIG")
-    if configured:
-        return Path(configured).stem
-    return os.environ.get("MFA_INSTANCE_ID", "").strip() or "default"
+    return resolve_account_id()
 
 
 if __name__ == "__main__":

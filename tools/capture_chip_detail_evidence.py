@@ -199,7 +199,7 @@ def _nav(tasker, node):
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--address", default="127.0.0.1:5555")
+    parser.add_argument("--address", default=None)
     parser.add_argument("--adb", help="adb 路径，默认自动查找 MuMu")
     args = parser.parse_args()
     if not args.address:

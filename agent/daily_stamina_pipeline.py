@@ -54,15 +54,60 @@ POTION_FAST_THRESHOLD = 25
 # ROI 与活动 `ROI_TICKET_CURRENT` / `ROI_TICKET_AFTER` 完全一致
 # （同一套弹窗布局，已在每日探索截图上实测：现在=200、扫荡后=165、单次=35）。
 ROI_SWEEP_BEFORE = [730, 500, 80, 45]
-ROI_SWEEP_AFTER = [730, 545, 80, 45]
+# 「扫荡后」ROI 高度 45 -> 40：这是「单数字读不到」的**第一根因**。
+#
+# 实机证据（真 MaaFW 引擎离线重放，不是估算）：
+#   帧 04a_daily_slider_initial.png（2026-12-05 00:49:15，体力 241/单次 40，扫荡后=1）
+#     高度 45 -> OCR 返回 []（空！）        高度 40 -> [('1', score=0.972)]   命中
+#   帧 02a_daily_sweep_dialog.png（扫荡后=7）
+#     高度 45 -> [('7', 0.967)]             高度 40 -> [('7', 0.995)]        更稳
+#   帧 04b_daily_after_reset_one.png（扫荡后=121，多位数）
+#     高度 45 -> [('121', 0.999)]           高度 40 -> [('121', 0.999)]      不变
+# 高度 45 时 ROI 底边压到了下一行的装饰/边框像素，单字符被整行判废；
+# 收到 40 后单字符稳定命中，且多位数读数不变 —— 只改高度、不动宽度与前缀。
+ROI_SWEEP_AFTER = [730, 545, 80, 40]
+# 双行联合框兜底：把「现在：/扫荡后：」两行连同左侧文字标签一起框进来。
+#
+# ⚠️ 实测结论（真 MaaFW 引擎重放 04a，2026-12-05）：本联合框对**多位数**很稳
+# （04b: 现在=241、扫荡后=121；02a: 现在=207），但对「扫荡后」只有一个字符时，
+# 行检测给的是**非数字**结果 —— 04a 返回 text='、'、score=0.168、box=[768,561,9,9]，
+# 被本函数的「必须含数字」规则正确丢弃。所以它**兜不住**单数字情形：
+# 单数字必须靠上面 ROI_SWEEP_AFTER 的高度修正（h=40）来读。
+# 保留本兜底是因为它在「窄 ROI 因点击动画/抖动整行读空」时仍能补出多位数，
+# 且能同时补出「现在」；两条互补，不互相替代。
+ROI_SWEEP_PANEL_COMBINED = [590, 500, 225, 95]
+# 右侧黄色确认按钮左半部「燃料 -280」：P-283 实机证据（2026-12-05 12:31:22，星币第7层）
+# 当扫荡后=0 的小号单字在 ROI_SWEEP_AFTER 与 ROI_SWEEP_PANEL_COMBINED 均漏检时，
+# 同一帧该 ROI 稳定识别 ('燃料-280', score=0.998)，用于结合 before 安全反推扫荡后体力。
+ROI_SWEEP_FUEL_COST = [800, 515, 300, 70]
 # 次数气泡：点一下加/减键后滑块上方会显示当前次数，但 MAA OCR 读不出该数字
 # （2026-11-09 01:25 实机帧同一 ROI 返回空文本），所以不使用它，改为确定性按键。
+# P-198：上面这套「归位再补点」只服务「指定次数」；「消耗完体力」下游戏打开弹窗
+# 就已经把次数设成可行最大，再不点增减键，只靠「现在/扫荡后」反推核对。
 SWEEP_RESET_MINUS_CLICKS = 30
 SWEEP_MINUS_POINT = (250, 560)
 SWEEP_PLUS_POINT = (545, 560)
+# 次数量滑轨的真实像素区间（同上两帧逐像素实测）：滑轨有效区间 x=[299..495]，
+# 减号键右缘到 x=287，于是 x=287..299 是一条 12px 的**死区缝隙** ——
+# 点进去既不触发滑块也不触发减号，滑动/点击全部空放。
+# 旧值 SWEEP_SLIDER_LEFT=(295,560) 正好落在这条缝隙里（回归根因之一）；
+# 旧值 SWEEP_SLIDER_RIGHT=(500,560) 又在滑轨右界 495 之外，Unity Slider
+# 对「没点中手柄 + 落在滑轨外」的按下不触发拖拽（另一个根因）。
+# 白色手柄宽 69px：次数=1 时 x=[299..368]；体力 240/消耗 40（最大 6 次）时
+# 初始次数=6 的手柄停在中左段 x=[321..390]；高次数（如香川大典初始 30）才停在
+# 最右端 x=[427..495]。所以左拉要分别从中段和右端各试一次。
+SWEEP_SLIDER_LEFT = (306, 560)     # 滑轨左端有效区内，远离 287..299 死区
+SWEEP_SLIDER_MID = (365, 560)      # 中低上限时手柄停在 x=[321..390]
+SWEEP_SLIDER_RIGHT = (485, 560)    # 滑轨右端有效区内（485 <= 495），覆盖高次数
+SWEEP_SLIDER_DRAG_END = (285, 560)  # 向左拖过滑轨左缘，确保拖到底
+SWEEP_SLIDER_SWIPE_MS = 650
+SWEEP_SLIDER_SETTLE_DELAY = 0.6
+SWEEP_RESET_MINUS_FALLBACK = 5
 SWEEP_CLICK_DELAY = 0.5
 # 扫荡弹窗打开后的「现在」读数允许的波动（体力不会自己变，留一点余量）
 SWEEP_BEFORE_TOLERANCE = 2
+# 从「现在 − 扫荡后」反推出的次数上限（只用来拦 OCR 读飞，不是玩法上限）
+SWEEP_COUNT_SANITY = 200
 
 STAMINA_TASK_ENTRY = "出击任务列表"
 
@@ -120,6 +165,24 @@ def _selected_cases():
 
 def _case(name, default):
     return _selected_cases().get(name) or default
+
+
+def _selected_layer(selected):
+    """Resolve the layer option attached to the selected stage first."""
+    definitions = _interface_data().get("option", {})
+    stage_cases = definitions.get("关卡选择", {}).get("cases", [])
+    stage = selected.get("关卡选择")
+    selected_case = next((case for case in stage_cases if case.get("name") == stage), {})
+    specialized_options = selected_case.get("option", [])
+    for name in specialized_options:
+        if selected.get(name):
+            return selected[name]
+    if specialized_options:
+        return ""
+    for name in ("第几层（1-5）", "第几层", "第几层（1-4）", "第几层（1-2）"):
+        if selected.get(name):
+            return selected[name]
+    return ""
 
 
 def _input_int(name, default, minimum=1):
@@ -197,14 +260,297 @@ def _ocr_digits(context, node, image, roi):
             value = getattr(item, "text", None)
             if value is not None:
                 texts.append(str(value))
+    if "体力" in node or "stamina" in node.lower():
+        stamina = _parse_stamina_ocr(texts)
+        if stamina is not None:
+            return stamina
     numbers = re.findall(r"\d+", " ".join(texts))
     return int(numbers[0]) if numbers else None
 
 
+def _parse_stamina_ocr(texts):
+    """Extract current stamina from noisy top-bar OCR without trusting a suffix."""
+    for text in texts:
+        compact = re.sub(r"\D", "", str(text))
+        if not compact:
+            continue
+        if len(compact) > 3 and compact.endswith("240"):
+            return int(compact[:-3])
+        # Regression seen on the 72/240 frame: OCR returned 2724. The middle
+        # two digits are the current value, while the leading 2 and trailing
+        # 24 are the damaged max indicator.
+        if len(compact) == 4 and compact.startswith("2") and compact.endswith("24"):
+            return int(compact[1:3])
+        numbers = re.findall(r"\d+", str(text))
+        if numbers:
+            value = int(numbers[0])
+            if value <= 240:
+                return value
+    return None
+
+
+def _box_origin(item):
+    """从一条 OCR 结果里取出左上角坐标；取不到返回 None。
+
+    MAA 的识别结果里 `box` 既可能是 `[x, y, w, h]` 列表/元组，也可能是带
+    `x/y/w/h` 属性的对象（CustomRecognition 的 AnalyzeResult 就是后者）。
+    两种都支持，其它形状一律当作「没有坐标」——调用方会跳过坐标归属。
+    """
+    box = getattr(item, "box", None)
+    if box is None:
+        return None
+    if isinstance(box, (list, tuple)):
+        if len(box) < 2:
+            return None
+        try:
+            return int(box[0]), int(box[1])
+        except (TypeError, ValueError):
+            return None
+    origin = []
+    for name in ("x", "y"):
+        try:
+            value = getattr(box, name)
+        except Exception:  # noqa: BLE001 - 拿不到就按无坐标处理
+            return None
+        if value is None:
+            return None
+        try:
+            origin.append(int(value))
+        except (TypeError, ValueError):
+            return None
+    return tuple(origin)
+
+
+def _ocr_sweep_panel_fallback(context, image):
+    """双行联合框兜底：读「现在」「扫荡后」两个数，单数字 0 也能读到。
+
+    为什么需要它：扫荡后恰好为 0 时（体力是单次消耗的整数倍），那个 `0` 只有
+    8×11 像素，独立窄 ROI 里 PP-OCR 检测不到任何文字行；而把左侧文字标签一起
+    框进来（ROI_SWEEP_PANEL_COMBINED）后，行检测稳定命中（实机 score≈0.919）。
+
+    返回 `(before, after)`，未命中的一方为 None。
+    """
+    result = context.run_recognition(
+        "每日探索_读取扫荡面板", image,
+        pipeline_override={"每日探索_读取扫荡面板": {
+            "recognition": "OCR",
+            "roi": list(ROI_SWEEP_PANEL_COMBINED),
+            "expected": [],
+        }},
+    )
+    if not result:
+        return None, None
+    items = list(getattr(result, "all_results", None) or [])
+    if not items:
+        best = getattr(result, "best_result", None)
+        if best is not None:
+            items = [best]
+
+    before = None
+    after = None
+    for item in items:
+        text = getattr(item, "text", None)
+        if text is None:
+            continue
+        numbers = re.findall(r"\d+", str(text))
+        if not numbers:
+            continue
+        origin = _box_origin(item)
+        if origin is None:
+            # 拿不到坐标就不猜它属于哪一行，跳过
+            continue
+        x, y = origin
+        # 只认右侧数值区：左边是「现在：」「扫荡后：」这类文字标签
+        if x < 700:
+            continue
+        try:
+            value = int(numbers[0])
+        except (TypeError, ValueError):
+            continue
+        if y < 540:
+            if before is None:
+                before = value
+        elif after is None:
+            after = value
+    return before, after
+
+
+_FUEL_INLINE_RE = re.compile(r"燃料\s*[-−－]?\s*(\d+)")
+_FUEL_MINUS_NUM_RE = re.compile(r"(?<!\d)[-−－]\s*(\d+)")
+_FUEL_DIGITS_RE = re.compile(r"[-−－]?\s*(\d+)")
+
+
+def _extract_ocr_entries(result):
+    """从 MAA RecognitionDetail 或测试桩对象提取 [(text, origin), ...]。"""
+    if not result:
+        return []
+    raw_items = []
+    if isinstance(result, dict):
+        raw_items.append(result)
+    else:
+        raw_items.extend(getattr(result, "all_results", None) or [])
+        best = getattr(result, "best_result", None)
+        if best is not None:
+            raw_items.append(best)
+        raw_detail = getattr(result, "raw_detail", None)
+        if isinstance(raw_detail, str):
+            try:
+                raw_detail = json.loads(raw_detail)
+            except ValueError:
+                raw_detail = None
+        if isinstance(raw_detail, dict):
+            for key in ("all", "filtered", "results"):
+                seq = raw_detail.get(key)
+                if isinstance(seq, (list, tuple)):
+                    raw_items.extend(seq)
+            if isinstance(raw_detail.get("best"), dict):
+                raw_items.append(raw_detail["best"])
+            if "text" in raw_detail:
+                raw_items.append(raw_detail)
+        elif isinstance(raw_detail, (list, tuple)):
+            raw_items.extend(raw_detail)
+        if getattr(result, "text", None) is not None:
+            raw_items.append(result)
+
+    entries = []
+    seen_ids = set()
+    for item in raw_items:
+        if item is None or id(item) in seen_ids:
+            continue
+        seen_ids.add(id(item))
+        if isinstance(item, dict):
+            text = item.get("text")
+            box = item.get("box")
+            origin = None
+            if isinstance(box, (list, tuple)) and len(box) >= 2:
+                try:
+                    origin = (int(box[0]), int(box[1]))
+                except (TypeError, ValueError):
+                    origin = None
+        else:
+            text = getattr(item, "text", None)
+            origin = _box_origin(item)
+        if text is not None:
+            entries.append((str(text), origin))
+    return entries
+
+
+def _read_sweep_fuel_cost(context, image):
+    """读取扫荡弹窗右侧确认按钮左半部（ROI_SWEEP_FUEL_COST）的「燃料 -X」总消耗。
+
+    优先匹配同框「燃料 -280」或相邻框「燃料」右侧的「-280」；当「燃料」小字漏检时
+    兼容带显式减号的「- 280」，拒绝「开始战斗」及无关数字噪声。返回正整数或 None。
+    """
+    run_reco = getattr(context, "run_recognition", None)
+    if not callable(run_reco):
+        return None
+    result = run_reco(
+        "每日探索_读取扫荡燃料消耗", image,
+        pipeline_override={"每日探索_读取扫荡燃料消耗": {
+            "recognition": "OCR",
+            "roi": list(ROI_SWEEP_FUEL_COST),
+            "expected": [],
+        }},
+    )
+    entries = _extract_ocr_entries(result)
+    if not entries:
+        return None
+
+    for text, _origin in entries:
+        match = _FUEL_INLINE_RE.search(text)
+        if match:
+            cost_total = int(match.group(1))
+            return cost_total if cost_total > 0 else None
+
+    fuel_indices = [
+        (idx, origin) for idx, (text, origin) in enumerate(entries) if "燃料" in text
+    ]
+    if fuel_indices:
+        for fuel_idx, fuel_origin in fuel_indices:
+            for idx, (text, origin) in enumerate(entries):
+                if idx == fuel_idx or "开始" in text or "战斗" in text:
+                    continue
+                if fuel_origin is not None and origin is not None:
+                    if origin[0] < fuel_origin[0]:
+                        continue
+                elif idx < fuel_idx:
+                    continue
+                match = _FUEL_DIGITS_RE.search(text)
+                if match:
+                    cost_total = int(match.group(1))
+                    if cost_total > 0:
+                        return cost_total
+        return None
+
+    for text, _origin in entries:
+        if "开始" in text or "战斗" in text:
+            continue
+        match = _FUEL_MINUS_NUM_RE.search(text)
+        if match:
+            cost_total = int(match.group(1))
+            return cost_total if cost_total > 0 else None
+
+    return None
+
+
+def _infer_sweep_after_from_fuel(context, image, before, unit_cost=0):
+    """当「扫荡后」单字漏检且已知「现在=before」时，由按钮「燃料 -X」校验并反推。"""
+    if before is None or before <= 0:
+        return None
+    fuel_cost = _read_sweep_fuel_cost(context, image)
+    if fuel_cost is None or fuel_cost <= 0 or fuel_cost > before:
+        return None
+    if unit_cost and unit_cost > 0 and fuel_cost % unit_cost != 0:
+        return None
+    inferred_after = before - fuel_cost
+    log.info(
+        "扫荡弹窗‘扫荡后’单字漏检，由按钮‘燃料-%d’反推：现在=%d -> 扫荡后=%d",
+        fuel_cost, before, inferred_after,
+    )
+    return inferred_after
+
+
+def _read_sweep_after_digits(context, image, before=None, unit_cost=0):
+    """读「扫荡后」体力：先走原窄 ROI，再用双行联合框，最后在已知 before 时由「燃料 -X」反推。
+
+    单数字 `0` 在 ROI_SWEEP_AFTER 与 ROI_SWEEP_PANEL_COMBINED 里都可能漏检
+    （P-283 实机证据），此时结合右侧确认按钮「燃料 -X」安全推算 `before - X`。
+    """
+    value = _ocr_digits(context, "每日探索_读取扫荡后体力", image, ROI_SWEEP_AFTER)
+    if value is not None:
+        return value
+    _before, fallback = _ocr_sweep_panel_fallback(context, image)
+    if fallback is not None:
+        return fallback
+    if before is not None:
+        return _infer_sweep_after_from_fuel(context, image, before, unit_cost)
+    return None
+
+
 def _click(context, x, y):
+    """P-125 回归点：这里必须有真实点击。
+
+    上一版重构把 post_click 挤到了 _fit_sweep_target 的 return 之后（死代码），
+    _click 退化成只调 ensure_running，真机上所有加减键/弹窗按键全部空点。
+    tools/test_daily_stamina_dialog.py 有用例直接调本函数（不打桩）钉住这一行。
+    """
     ensure_running(context)
     context.tasker.controller.post_click(int(x), int(y)).wait()
+
+
+def _swipe(context, x1, y1, x2, y2, duration=650):
+    """带任务停止检查的滑动封装，供指定次数滑块左拉置 1 使用。"""
     ensure_running(context)
+    context.tasker.controller.post_swipe(
+        int(x1), int(y1), int(x2), int(y2), int(duration)
+    ).wait()
+
+
+def _fit_sweep_target(target: int, stamina: int, cost: int) -> int:
+    """Clamp a stale planned count to what the live dialog can afford."""
+    if target < 1 or stamina < 1 or cost < 1:
+        return 0
+    return min(target, stamina // cost)
 
 
 class DailyStaminaAction(CustomAction):
@@ -216,11 +562,7 @@ class DailyStaminaAction(CustomAction):
                          else "每日探索_使用体力药-自定")
         potion_choice = selected.get(potion_option, "不使用")
         stage = selected.get("关卡选择", "")
-        layer = ""
-        for name in ("第几层（1-5）", "第几层", "第几层（1-4）", "第几层（1-2）"):
-            if selected.get(name):
-                layer = selected[name]
-                break
+        layer = _selected_layer(selected)
         cost = fuel_per_sweep(stage, layer)
         _SESSION.update({
             "mode": mode,
@@ -381,6 +723,96 @@ class DailyStaminaAction(CustomAction):
             time.sleep(0.5)
         return None
 
+    @classmethod
+    def _read_sweep_dialog(cls, context, attempts=3):
+        """同一帧里读扫荡弹窗的「现在」与「扫荡后」两个数字。
+
+        先走两个独立窄 ROI；任一方读不到时，用**双行联合框**补一次；
+        若仍仅缺「扫荡后」（如单数字 `0` 漏检），再由按钮「燃料 -X」反推。
+        """
+        unit_cost = int(_SESSION.get("cost") or 0)
+        for attempt in range(attempts):
+            image = context.tasker.controller.post_screencap().wait().get()
+            before = _ocr_digits(context, "每日探索_读取现在体力", image, ROI_SWEEP_BEFORE)
+            after = _ocr_digits(context, "每日探索_读取扫荡后体力", image, ROI_SWEEP_AFTER)
+            if before is not None and after is not None:
+                return before, after
+            # 兜底：双行联合框补齐缺失的一方或双方
+            fb_before, fb_after = _ocr_sweep_panel_fallback(context, image)
+            if before is None and fb_before is not None:
+                before = fb_before
+                log.info("「现在」窄 ROI 漏检，由双行联合框补读=%d", fb_before)
+            if after is None and fb_after is not None:
+                after = fb_after
+                log.info("「扫荡后」窄 ROI 漏检（单数字），由双行联合框补读=%d", fb_after)
+            if after is None and before is not None:
+                after = _infer_sweep_after_from_fuel(context, image, before, unit_cost)
+            if before is not None and after is not None:
+                return before, after
+            log.warning(
+                "第%d次未读到扫荡弹窗的「现在/扫荡后」（现在=%s，扫荡后=%s）",
+                attempt + 1, before, after,
+            )
+            time.sleep(0.5)
+        return None, None
+
+    @classmethod
+    def _confirm_sweep_count_from_dialog(cls, context, argv=None):
+        """「消耗完体力」：只读弹窗、不点增减键，用两个读数反推次数并核对。
+
+        P-198 实机证据（2026-11-25 15:48，荒墟拾遗第 5 层，现在=190、单次=35）：
+        弹窗打开时次数已经是可行最大 5；手动减到 3 后按返回、再打开，又回到 5
+        ⇒ 次数不再「沿用上次」，也就不需要先归位再补点。次数由
+        扫荡后 == 现在 − 次数 × 单次消耗 反推，任何读不准都直接停止，不猜、不点。
+        """
+        cost = int(_SESSION.get("cost") or 0)
+        if cost <= 0:
+            log.error("缺少单次消耗，无法核对扫荡次数")
+            return False
+
+        before, after = cls._read_sweep_dialog(context)
+        if before is None or after is None:
+            log.error("读不到扫荡弹窗的「现在/扫荡后」，停止以免扫错次数")
+            return False
+        if before < cost:
+            # 连一次都扫不起：与计划期同一个收尾函数，正常回主页，不把任务打红
+            return cls._redirect_insufficient_home(context, argv, before, cost)
+        if after < 0 or after > before:
+            log.error("「扫荡后」=%s 不合理（现在=%s），读数不可信，停止", after, before)
+            return False
+
+        spent = before - after
+        if spent == 0:
+            # 次数为 0：一次都不扫，走同一个收尾
+            return cls._redirect_insufficient_home(context, argv, before, cost)
+        if spent % cost:
+            log.error(
+                "「现在−扫荡后」=%d 不是单次消耗 %d 的整数倍，读数不可信，停止",
+                spent, cost,
+            )
+            return False
+
+        count = spent // cost
+        if count > SWEEP_COUNT_SANITY:
+            log.error("反推次数=%d 超出合理范围，读数不可信，停止", count)
+            return False
+
+        feasible = min(before // cost, BATCH_LIMIT)
+        _SESSION["sweep_runs"] = count
+        if count < feasible:
+            # 游戏没给到最大：按需求不点增减键（少扫几次只是少收益，不会出错），
+            # 但要把两个数字写进日志，便于下次判断是否需要恢复确定性调整。
+            log.warning(
+                "弹窗默认次数=%d 小于体力上限 %d：按需求不改次数，直接扫荡",
+                count, feasible,
+            )
+        log.info(
+            "扫荡次数沿用弹窗默认：现在=%d，扫荡后=%d，单次消耗=%d，次数=%d，"
+            "本次消耗体力=%d（未点增减键）",
+            before, after, cost, count, spent,
+        )
+        return True
+
     @staticmethod
     def _click_count(context, point, times):
         for _ in range(max(0, int(times))):
@@ -388,7 +820,79 @@ class DailyStaminaAction(CustomAction):
             time.sleep(SWEEP_CLICK_DELAY)
 
     @classmethod
-    def _verify_sweep_count(cls, context, target):
+    def _shot_after_value(cls, context, before=None, cost=0):
+        """截一帧并读「扫荡后」体力（支持由 before + 按钮「燃料 -X」兜底反推），返回 actual。"""
+        image = context.tasker.controller.post_screencap().wait().get()
+        return _read_sweep_after_digits(context, image, before=before, unit_cost=cost)
+
+    @classmethod
+    def _reset_sweep_to_one(cls, context, before, cost):
+        """将扫荡弹窗次数滑块归位至 1 并通过「扫荡后」体力复核，返回 (confirmed, actual)。
+
+        实机帧证据（2026-12-05 00:49:15 / 00:49:34，
+        `04a_daily_slider_initial.png` / `04b_daily_after_reset_one.png`，1280×720）：
+        扫荡弹窗底部的次数量滑轨真实像素区间是 x=[299..495]（中心 y=560），
+        减号键右缘到 x=287，中间 287..299 是一条 12px 的**死区缝隙**。
+        旧实现从 x=500 起手左拉（在滑轨右界 495 之外，Unity Slider 不认），
+        兜底又点在 x=295（正好落进死区），于是滑动与点击全部空放，
+        只剩 3 次减号把次数从 6 减到 3。
+
+        所以改成四段递进、每段都读「扫荡后」复核：
+          0) 零操作快路：弹窗打开就是 1 次（只够扫 1 次的情况）时，一下都不点；
+          a) 点击滑轨左端有效区（SWEEP_SLIDER_LEFT=306）吸附到最小值；
+          b) 两段式左拉：先从中段 365（中低上限时手柄停在 x=[321..390]），
+             再从右端 485（高次数时手柄停在 x=[427..495]），都拖到 285；
+          c) 减号微调（最多 SWEEP_RESET_MINUS_FALLBACK=5 次）。
+        任一步复核到 one_after 就立刻返回；全部没确认才 fail-closed，绝不盲点加号。
+        """
+        one_after = before - cost
+
+        # 0) 零操作快路：已经就是 1 次就别动界面
+        actual = cls._shot_after_value(context, before, cost)
+        if actual == one_after:
+            log.info("扫荡次数已是 1 次，零滑动零点击（现在=%d，扫荡后=%d）", before, actual)
+            return True, actual
+
+        # a) 点击滑轨左端有效区（远离 287..299 死区）吸附到最小值
+        _click(context, *SWEEP_SLIDER_LEFT)
+        time.sleep(SWEEP_CLICK_DELAY)
+        actual = cls._shot_after_value(context, before, cost)
+        if actual == one_after:
+            log.info("点击次数滑轨左端后确认次数=1（现在=%d，扫荡后=%d）", before, actual)
+            return True, actual
+
+        # b) 两段式左拉：先中段（手柄在 x=[321..390] 的中低上限），再右端（高次数）
+        for label, start in (("中段", SWEEP_SLIDER_MID), ("右端", SWEEP_SLIDER_RIGHT)):
+            _swipe(
+                context,
+                start[0], start[1],
+                SWEEP_SLIDER_DRAG_END[0], SWEEP_SLIDER_DRAG_END[1],
+                SWEEP_SLIDER_SWIPE_MS,
+            )
+            time.sleep(SWEEP_SLIDER_SETTLE_DELAY)
+            actual = cls._shot_after_value(context, before, cost)
+            if actual == one_after:
+                log.info("滑块%s左拉后确认次数=1（现在=%d，扫荡后=%d）",
+                         label, before, actual)
+                return True, actual
+
+        # c) 若仍停在 2~5 次，最多点 SWEEP_RESET_MINUS_FALLBACK 次减号逐次复核
+        for _ in range(SWEEP_RESET_MINUS_FALLBACK):
+            _click(context, *SWEEP_MINUS_POINT)
+            time.sleep(SWEEP_CLICK_DELAY)
+            actual = cls._shot_after_value(context, before, cost)
+            if actual == one_after:
+                log.info("滑块左拉后经减号微调确认次数=1（现在=%d，扫荡后=%d）", before, actual)
+                return True, actual
+
+        log.error(
+            "扫荡次数归 1 未确认（现在=%d，预期扫荡后=%d，实际=%s），停止以免盲点加号",
+            before, one_after, actual,
+        )
+        return False, actual
+
+    @classmethod
+    def _verify_sweep_count(cls, context, target, argv=None):
         """把扫荡弹窗的次数校到 target。
 
         与活动 `adjust_count` 同一套判据：不读次数，只读「扫荡后」，
@@ -409,25 +913,40 @@ class DailyStaminaAction(CustomAction):
             log.warning("扫荡弹窗‘现在’=%d 与计划体力=%d 不一致，按弹窗读数计算",
                         before, expected_stamina)
 
-        expected_after = before - target * cost
-        if expected_after < 0:
-            log.error("次数=%d 需要 %d 体力，弹窗只有 %d，停止",
-                      target, target * cost, before)
-            return False
+        fitted_target = _fit_sweep_target(target, before, cost)
+        if fitted_target != target:
+            log.warning("扫荡次数按弹窗体力收敛：计划=%d，当前体力=%d，单次消耗=%d，改为=%d",
+                        target, before, cost, fitted_target)
+            target = fitted_target
+            _SESSION["sweep_runs"] = target
+        if target < 1:
+            # P-125：弹窗里的「现在」不足以再扫一次（计划没预料到的体力偏差）。
+            # 与计划期就判定无可扫荡（set_sweep_count_by_stamina 里的 target<1）
+            # 必须走同一个收尾函数：正常回主页收尾，不把整任务打成失败。
+            return cls._redirect_insufficient_home(context, argv, before, cost)
 
-        # P-066 实机证据（2026-11-09 01:25 定向队列）：扫荡弹窗沿用上次次数（打开即 8），
-        # 且次数气泡里的数字 MAA OCR 读不出来 —— 同一帧 ROI [330,490,90,55] 返回空文本，
-        # 实机帧：debug/on_error/2026.11.09-01.25.49.111_每日探索_按体力计算次数.png。
-        # 因此不再读气泡，改成确定性操作：减号先按到最小值（到 1 后失效），再按 target-1 加回来。
-        log.info("扫荡次数先归位到最小值，再校到 %d（气泡数字 OCR 不可读，见 P-066）", target)
-        cls._click_count(context, SWEEP_MINUS_POINT, SWEEP_RESET_MINUS_CLICKS)
-        cls._click_count(context, SWEEP_PLUS_POINT, max(0, target - 1))
+        expected_after = before - target * cost
+
+        # 先把次数归 1 并复核「扫荡后」（零操作快路 → 点滑轨左端 → 中段/右端两段左拉
+        # → 最多 5 次减号微调），替代原先无脑连点 30 次减号；
+        # 未确认归 1 时直接 fail-closed，绝不盲点加号。
+        log.info("扫荡次数先滑块左拉归 1，再校到 %d（气泡数字 OCR 不可读，见 P-066）", target)
+        confirmed, actual = cls._reset_sweep_to_one(context, before, cost)
+        if not confirmed:
+            return False
+        if target == 1:
+            log.info("扫荡次数复核成功：次数=%d，现在=%d，扫荡后=%d",
+                     target, before, actual)
+            return True
+        cls._click_count(context, SWEEP_PLUS_POINT, target - 1)
 
         previous = None
         for attempt in range(3):
             time.sleep(0.5)
             image = context.tasker.controller.post_screencap().wait().get()
-            actual = _ocr_digits(context, "每日探索_读取扫荡后体力", image, ROI_SWEEP_AFTER)
+            actual = _read_sweep_after_digits(
+                context, image, before=before, unit_cost=cost
+            )
             if actual is None:
                 log.warning("第%d次未读到‘扫荡后’数值", attempt + 1)
                 continue
@@ -471,8 +990,7 @@ class DailyStaminaAction(CustomAction):
                     else "每日探索_使用体力药-自定", "不使用"
                 )
                 stage = selected.get("关卡选择", "")
-                layer = selected.get("第几层（1-5）") or selected.get("第几层") or \
-                    selected.get("第几层（1-4）") or selected.get("第几层（1-2）") or ""
+                layer = _selected_layer(selected)
                 cost = fuel_per_sweep(stage, layer)
                 _SESSION.clear()
                 _SESSION.update({
@@ -652,7 +1170,7 @@ class DailyStaminaAction(CustomAction):
                     target = int(batches[index])
                     _SESSION["sweep_runs"] = target
                     log.info("指定次数模式：由批次决定次数=%d（不按体力算）", target)
-                    return self._verify_sweep_count(context, target)
+                    return self._verify_sweep_count(context, target, argv)
 
                 stamina = int(_SESSION.get("final_stamina") or 0)
                 cost = int(_SESSION.get("cost") or 0)
@@ -672,11 +1190,13 @@ class DailyStaminaAction(CustomAction):
                 _SESSION["sweep_runs"] = target
                 log.info(
                     "按体力计算扫荡次数：体力=%d（含体力药恢复），单次消耗=%d，"
-                    "算出%d次，本次弹窗选%d次%s",
+                    "算出%d次，预期弹窗默认%d次%s",
                     stamina, cost, stamina // cost, target,
                     "" if planned == target else "（计划值 %d 已按体力改写）" % planned,
                 )
-                return self._verify_sweep_count(context, target)
+                # P-198：游戏打开弹窗就把次数设成可行最大，这里不再按增减键，
+                # 只读「现在/扫荡后」核对次数与预计消耗。
+                return self._confirm_sweep_count_from_dialog(context, argv)
 
             if operation == "set_sweep_count":
                 # 计划阶段判定「体力不足、一次都不扫」时直接中止（日志已在计划里给过）
@@ -691,7 +1211,7 @@ class DailyStaminaAction(CustomAction):
                 if target < 1 or target > BATCH_LIMIT:
                     log.error("扫荡批次次数无效：%d", target)
                     return False
-                return self._verify_sweep_count(context, target)
+                return self._verify_sweep_count(context, target, argv)
 
             if operation == "advance_batch":
                 batches = _SESSION.get("batches") or []

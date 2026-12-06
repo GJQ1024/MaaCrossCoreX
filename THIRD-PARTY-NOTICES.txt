@@ -1,7 +1,7 @@
 MaaCrossCoreX 第三方组件与许可声明
 ==================================
 
-本发行包为「B 包（开箱即用版）」，包含下列第三方组件。各组件版权归其原作者所有，
+本仓库及发行包包含下列第三方组件。各组件版权归其原作者所有，
 本声明不改变任何原始许可条款。
 
 
@@ -14,12 +14,7 @@ MaaCrossCoreX 第三方组件与许可声明
    libs/ 下的壳程序集）
    许可：GNU General Public License v3.0（全文见包根 LICENSE）
    源码：https://github.com/GJQ1024/MaaCrossCoreX-Shell
-   对应标签：shell-v0.1.232-mccx.4
-   对应提交：707b9140668a9405f487e21e260ddc40e6a105ac
-   核心程序集：libs/MFAAvalonia.Core.dll
-   SHA256：07BB02052A4F55811C9445DAF5B14CF3B82EFBD77048C96183CC4CBFF9AC85D4
    基于上游 MFAAvalonia（https://github.com/SweetSmellFox/MFAAvalonia ，GPL-3.0）修改。
-   修改内容与完整历史见上述源码仓库。
 
 
 3. MaaFramework 原生运行时（runtimes/win-x64/native/ 下的 Maa*.dll、
@@ -37,6 +32,13 @@ MaaCrossCoreX 第三方组件与许可声明
 
 5. Python 运行时与依赖（python/ 目录）
    各自保留原有许可，详见 python/Lib/site-packages/*/licenses/ 及各包元数据。
+
+
+6. OCR 模型（assets/resource/model/ocr/ 下的 det.onnx、rec.onnx、keys.txt）
+   来源：PaddleOCR（https://github.com/PaddlePaddle/PaddleOCR）
+   许可：Apache License 2.0（https://www.apache.org/licenses/LICENSE-2.0）
+   说明：模型随本仓库跟踪，文件清单与校验值见同目录 models.sha256。
+   PaddleOCR 的版权归其原作者所有，本项目仅按原许可随附分发。
 
 
 本发行包因包含 GPL-3.0 的 MFAAvalonia 修改版，整体按 GPL-3.0 分发。

@@ -159,16 +159,16 @@ def test_pipeline_exposes_required_control_flow_branches():
     ))
 
 
-def test_weekly_and_arena_battle_loops_prioritize_skip_button():
-    weekly = load_pipeline("周本.json")
+def test_arena_battle_loop_prioritizes_skip_button():
+    """周本.json 已于 P-227 整文件物理删除；此处只保留竞技场/通用跳过按钮的断言。
+
+    模板文件名 `weekly_skip_720.png` 是历史命名，实际是战斗「跳过」按钮模板，与周本任务无关。
+    """
     arena = load_pipeline("模拟军演.json")
     common = load_pipeline("通用.json")
 
     skip = "[JumpBack]跳过首领演出动画"
     skip_ocr = "[JumpBack]跳过首领演出动画_OCR"
-    for node_name in ("活动探索_战斗中1", "活动探索_战斗中2", "活动探索_战斗中3"):
-        assert weekly[node_name]["next"][0] == skip
-        assert weekly[node_name]["next"][1] == skip_ocr
     # 战斗链路前置：确认挑战后先确认自动战斗为开态，再到等待结算
     assert next_list(arena["竞技场_确认挑战"]) == ["竞技场_确认自动战斗"]
     assert next_list(arena["竞技场_确认自动战斗"]) == ["竞技场_等待结算"]
@@ -182,14 +182,6 @@ def test_weekly_and_arena_battle_loops_prioritize_skip_button():
     }
     assert common["跳过首领演出动画"]["action"]["type"] == "Click"
     assert recognition_param(common["跳过首领演出动画_OCR"], "expected") == "跳过"
-
-    reward_limit = "[JumpBack]活动探索_奖励上限确认"
-    assert weekly["活动探索_开始"]["next"][0] == reward_limit
-    assert weekly["活动探索_第五关开始"]["next"][0] == reward_limit
-    assert recognition_param(weekly["活动探索_奖励上限确认"], "expected") == [
-        "本周可领取的上限已满",
-        "是否确认进入",
-    ]
 
 
 def test_activity_returns_home_and_stops_before_exchange_without_stamina():

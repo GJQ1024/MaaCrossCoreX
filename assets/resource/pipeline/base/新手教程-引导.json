@@ -350,7 +350,7 @@
 
     "引导_空槽": {
         "recognition": "DirectHit",
-        "target": [515, 395, 40, 40],
+        "roi": [515, 395, 40, 40],
         "action": "Click",
         "max_hit": 1,
         "timeout": 8000,
@@ -366,6 +366,7 @@
 
     "引导_拖入队伍": {
         "recognition": "DirectHit",
+        "roi": [830, 100, 60, 60],
         "action": "Swipe",
         "begin": [850, 119],
         "end": [631, 369],
@@ -402,7 +403,7 @@
 
     "引导_关浮层": {
         "recognition": "DirectHit",
-        "target": [898, 448, 4, 4],
+        "roi": [898, 448, 4, 4],
         "action": "Click",
         "max_hit": 1,
         "timeout": 8000,
@@ -418,6 +419,7 @@
 
     "引导_调整站位": {
         "recognition": "DirectHit",
+        "roi": [620, 270, 60, 60],
         "action": "Swipe",
         "begin": [642, 292],
         "end": [452, 210],
@@ -454,7 +456,7 @@
 
     "引导_返回_编队页": {
         "recognition": "DirectHit",
-        "target": [74, 20, 40, 40],
+        "roi": [74, 20, 40, 40],
         "action": "Click",
         "max_hit": 1,
         "timeout": 8000,
@@ -885,7 +887,7 @@
 
     "引导_返回_技能设置": {
         "recognition": "DirectHit",
-        "target": [46, 28, 40, 40],
+        "roi": [46, 28, 40, 40],
         "action": "Click",
         "max_hit": 1,
         "timeout": 8000,
@@ -967,7 +969,7 @@
 
     "引导_返回_任务页": {
         "recognition": "DirectHit",
-        "target": [48, 20, 40, 40],
+        "roi": [48, 20, 40, 40],
         "action": "Click",
         "max_hit": 1,
         "timeout": 8000,

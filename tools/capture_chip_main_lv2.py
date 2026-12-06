@@ -120,7 +120,7 @@ class FinderAction(CustomAction):
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--address", default="127.0.0.1:5555")
+    parser.add_argument("--address", default=None)
     args = parser.parse_args()
     if not args.address:
         raise SystemExit("必须指定 --address 控制器地址")

@@ -77,6 +77,20 @@ def _trim_reco(reco):
     return out
 
 
+# 跳过 stage 的名字形如「芯片合成·SKIP_<code>」，码由 chip_synth.SKIP_CODES 定义。
+_SKIP_MARKER = "·SKIP_"
+
+
+def _skip_code_from_stage(stage_name):
+    """从 stage 名取跳过码；没有「·SKIP_」后缀就返回 None（不猜）。"""
+    name = str(stage_name or "")
+    pos = name.rfind(_SKIP_MARKER)
+    if pos < 0:
+        return None
+    code = name[pos + len(_SKIP_MARKER):].strip()
+    return code or None
+
+
 class _TaskRecord:
     __slots__ = (
         "entry", "task_id", "start", "end", "result", "node_failures",
@@ -115,6 +129,7 @@ class _TaskRecord:
                 )
         except ValueError:
             pass
+        succeeded = self.result == "succeeded"
         failure_reason = None
         if self.node_failures:
             failure_reason = "node_failed:" + self.node_failures[-1].get("node", "")
@@ -123,8 +138,18 @@ class _TaskRecord:
         if self.result == "failed" and self.diagnosis_gap:
             # 只有「字段缺失」才加前缀；缺了就不假装这条失败已经有结论。
             failure_reason = "undiagnosed:" + (failure_reason or "unknown")
+        if succeeded and not self.timeouts:
+            # P-133：探测型失败（试一下没命中、随后换路成功）不是失败原因；
+            # 但带识别超时的成功任务要保留 reco_timeout，那是 P-122 的唯一线索。
+            failure_reason = None
         complete = bool(self.failure_step and self.unmet and self.evidence)
+        # 成功但期间有超时，或成功得太快（<3s）都值得复核。
+        suspicious = bool(
+            succeeded and (self.timeouts or (duration is not None and duration < 3))
+        )
+        skip_view = self._skip_view()
         return {
+            "schema_version": 2,
             "entry": self.entry,
             "task_id": self.task_id,
             "result": self.result,
@@ -132,6 +157,7 @@ class _TaskRecord:
             "end": self.end,
             "duration_s": duration,
             "failure_reason": failure_reason,
+            "suspicious": suspicious,
             "failure_step": self.failure_step,
             "diagnosis_complete": complete,
             "diagnosis_source": self.diagnosis_source,
@@ -143,8 +169,64 @@ class _TaskRecord:
             "node_failures": self.node_failures,
             "recognition_failures": self.recognition_failures,
             "timeouts": self.timeouts,
+            "probe_misses": self._probe_misses(),
             "raw_log": self.segment,
+            # P-147：跳过视图恒定存在（没跳过就是 False/None/None），只派生不改既有键。
+            "skipped": skip_view[0],
+            "skip_code": skip_view[1],
+            "skip_reason": skip_view[2],
         }
+
+    def _skip_view(self):
+        """P-147 跳过视图：只看 result=="skip" 的 stage，派生三个恒定键。
+
+        只派生、不改既有语义 —— result / failure_reason / suspicious 一概不碰；
+        skip_reason 取该 stage 的 detail，并按需补上码前缀，让归档里 grep 得到码。
+
+        健壮性：stages 被清空/混进非 dict 行（历史脏数据）时跳过，整体再兜一层异常 ——
+        归档宁可少一份派生视图，也不许因为解析异常丢掉整条 task_run 记录。
+        """
+        try:
+            stage = None
+            for item in self.stages or ():
+                if not isinstance(item, dict):
+                    continue
+                if item.get("result") == "skip":
+                    stage = item
+            if stage is None:
+                return False, None, None
+            code = _skip_code_from_stage(stage.get("stage"))
+            detail = stage.get("detail") or ""
+            if code and detail and code not in detail:
+                reason = "%s：%s" % (code, detail)
+            else:
+                reason = detail or code
+            return True, code, reason
+        except Exception as exc:  # noqa: BLE001 —— 归档入口只漏视图，不抛给调用方
+            print("[log_archive] skip 视图派生失败: %r" % (exc,))
+            return False, None, None
+
+    def _probe_misses(self):
+        """探测型失败视图（仅 succeeded）：节点失败只当探针未命中，供壳侧复盘。"""
+        if self.result != "succeeded":
+            return []
+        misses = []
+        for failure in self.node_failures:
+            action = failure.get("action")
+            if not isinstance(action, dict):
+                action = {}
+            misses.append(
+                {
+                    "ts": failure.get("ts"),
+                    "node": failure.get("node"),
+                    "node_id": failure.get("node_id"),
+                    "hit_node": failure.get("hit_node"),
+                    "action": action.get("name"),
+                    "action_id": action.get("action_id"),
+                    "action_success": action.get("success"),
+                }
+            )
+        return misses
 
 
 class Archiver:
@@ -168,6 +250,8 @@ class Archiver:
         self._last_bak_scan = 0.0
         self._lock = threading.Lock()
         self._task_seq = 0
+        # P-133：同一个 (node_id, action_id) 会被壳进程与 agent 进程各写一次，按任务去重。
+        self._failure_keys = set()
 
     # ---- 路径与状态 -------------------------------------------------------
     def _ensure_dirs(self):
@@ -484,6 +568,7 @@ class Archiver:
                 details.get("entry"), details.get("task_id"), ts, self._segment_name
             )
             self._current.steps_pos = self._steps_file_size()
+            self._failure_keys.clear()
             diag.reset_stage_budget()
         elif msg in ("Tasker.Task.Succeeded", "Tasker.Task.Failed"):
             record = self._current
@@ -496,12 +581,27 @@ class Archiver:
         elif self._current is None:
             return
         elif msg == "Node.PipelineNode.Failed":
+            node_details = details.get("node_details")
+            if not isinstance(node_details, dict):
+                node_details = {}
+            action = details.get("action_details")
+            if not isinstance(action, dict):
+                action = {}
+            node_id = details.get("node_id")
+            if node_details.get("node_id") is not None:
+                node_id = node_details.get("node_id")
+            failure_key = (node_id, action.get("action_id"))
+            if failure_key != (None, None):
+                if failure_key in self._failure_keys:
+                    return
+                self._failure_keys.add(failure_key)
             self._current.node_failures.append(
                 {
                     "ts": ts,
                     "node": details.get("name"),
-                    "node_id": details.get("node_id"),
-                    "action": details.get("action_details") or {},
+                    "node_id": node_id,
+                    "hit_node": node_details.get("name"),
+                    "action": action,
                 }
             )
         elif msg == "Node.Recognition.Failed":

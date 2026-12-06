@@ -154,7 +154,6 @@
     "action": "Click",
     "target_offset": [940, 270, 0, 0],
     "post_delay": 900,
-    "next": "活动_活动页已到",
     "$__mpe_code": { "position": { "x": 3400, "y": 200 } }
   }
 }

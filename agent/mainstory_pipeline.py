@@ -95,6 +95,11 @@ PROGRESS_ZERO_RE = re.compile(r"0\s*[/／]\s*\d+")
 # 右下角固定 UI 条（阶段/累计/奖励），不是区域卡片；候选命中它一律排除
 FIXED_UI_BOTTOM_RIGHT = (980, 555, 300, 165)
 REGION_TAB_ROI = [190, 590, 130, 60]
+# 阶段/地区翻页箭头（实测 03_stage_switch_ui.png / 04_stage_other_or_end.png）
+STAGE_NEXT_ARROW = (1232, 360)
+STAGE_PREV_ARROW = (48, 360)
+STAGE_INDICATOR_RE = re.compile(r"阶段\s*(\d+)\s*[/／]\s*(\d+)")
+MAX_STAGE_SWITCHES = 3
 # 点卡片的兜底偏移（相对「★0/x」进度文字中心）。实机名字标签在进度文字右上方，
 # 用 OCR 找得到标签就用标签中心；找不到才退回这些固定偏移。
 CARD_CLICK_OFFSETS = ((80, -55, "名右"), (40, -55, "名中"), (0, -55, "名左"), (0, -110, "徽标"))
@@ -149,6 +154,15 @@ FUEL_ROI_TEAM = [1055, 24, 225, 60]
 FUEL_RE = re.compile(r"(\d{1,3})\s*[/／]\s*(\d{1,3})")
 TEAM_COST_ROI = [900, 600, 380, 120]
 TEAM_COST_RE = re.compile(r"燃料\s*[-－—]\s*(\d+)")
+
+# 主界面「虚拟场域」入口位（右下活动位，1280 基准）。
+# P-129：活动横幅（2026-11-20 是「香川大典」）会压在这个位上，把入口卡顶掉。
+# 判据只认「这个 ROI 里读到一块够大的、不是入口名的文字」，**不认横幅文案**——
+# 横幅会轮换，写成「香川大典」下次换活动就失效。
+ROI_ENTRY_SLOT = [1060, 445, 220, 90]
+ENTRY_SLOT_TEXTS = ("虚拟场域", "琥拟场域", "拟场域")
+ENTRY_SLOT_MIN_SCORE = 0.5
+ENTRY_SLOT_MIN_AREA = 800          # 入口名（约 2400 px²）与横幅大字（约 12000 px²）都过；小角标不算遮挡
 
 TASK_NAME = "主线刷取"
 MODE_OPTION = "主线刷取_体力消耗方式"
@@ -364,6 +378,11 @@ def _ocr_items(context, image):
     except Exception:  # noqa: BLE001
         log.warning("主线刷取：视口 OCR 失败", exc_info=True)
         return []
+    return _items_of(detail)
+
+
+def _items_of(detail):
+    """把一次 OCR 结果拆成 [(text, box, score)]，按阅读顺序排序。"""
     if not detail:
         return []
     items = []
@@ -384,11 +403,62 @@ def _ocr_items(context, image):
     return items
 
 
+def _ocr_items_roi(context, roi, image):
+    """只在指定 ROI 内 OCR，返回 [(text, box, score)]（box 是全屏基准坐标）。"""
+    try:
+        detail = context.run_recognition(
+            "主线刷取_入口位OCR", image,
+            pipeline_override={
+                "主线刷取_入口位OCR": {
+                    "recognition": "OCR",
+                    "roi": list(roi),
+                    "expected": [],
+                    "threshold": 0.2,
+                }
+            },
+        )
+    except Exception:  # noqa: BLE001
+        log.warning("主线刷取：入口位 OCR 失败", exc_info=True)
+        return []
+    return _items_of(detail)
+
+
 def _overlap(box, region):
     """两个 [x,y,w,h] 是否相交。"""
     ax, ay, aw, ah = box
     bx, by, bw, bh = region
     return ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah
+
+
+def entry_slot_state(items, roi=None):
+    """判断主界面「虚拟场域」入口位当前被什么占着。
+
+    items: [(text, box, score)]，可以来自全屏 OCR —— 只算落在入口位里的那些。
+    返回 (state, texts)：
+
+      "entry"  读到入口名本身（含被截断的「拟场域」）—— 入口还在，照旧点它
+      "banner" 读到够大、却不是入口名的文字 —— 入口位被活动横幅/面板顶掉了
+      "empty"  这个位置什么都没读到 —— 页面还没转完，或入口本身不在
+
+    只看「有没有一块够大的非入口文字」，不看文案内容：横幅会轮换。
+    """
+    region = list(roi or ROI_ENTRY_SLOT)
+    texts = []
+    for text, box, score in items:
+        if not text or box is None:
+            continue
+        if not _overlap(box, region):
+            continue
+        if float(score) < ENTRY_SLOT_MIN_SCORE:
+            continue
+        if int(box[2]) * int(box[3]) < ENTRY_SLOT_MIN_AREA:
+            continue
+        texts.append(str(text))
+    if not texts:
+        return "empty", []
+    if any(any(alias in t for alias in ENTRY_SLOT_TEXTS) for t in texts):
+        return "entry", texts
+    return "banner", texts
 
 
 def _progress_candidates(items):
@@ -491,6 +561,151 @@ def _card_label(items, progress):
             best_d = dist
             best = (text, box)
     return best
+
+
+def _full_progress_cards(items):
+    """提取画布上进度已满（cur >= total）的非固定 UI 地区卡。"""
+    found = []
+    for it in items:
+        m = PROGRESS_CARD_STRICT_RE.fullmatch(it[0])
+        if not m:
+            continue
+        if _overlap(it[1], FIXED_UI_BOTTOM_RIGHT):
+            continue
+        cur, total = int(m.group(1)), int(m.group(2))
+        if total > 0 and cur >= total:
+            found.append(it)
+    return found
+
+
+def _new_badge_probe_roi(pbox, label_box=None):
+    """P-038：计算满星地区卡右上方「新」角标的局部 OCR 探测 ROI [x, y, w, h]。
+
+    优先基于 label_box 右上邻域定位；无 label_box 时退回 progress_box 右上偏移。
+    结果裁剪在屏幕 [0, 0, 1280, 720] 内，并避开左侧章节选择面板（x < 460 and 140 <= y <= 560）
+    与右下角固定 UI（FIXED_UI_BOTTOM_RIGHT）。有效宽高 < 20 时返回 None。
+    """
+    if label_box is not None:
+        lx, ly, lw, _lh = label_box
+        x1 = int(lx + lw)
+        y1 = int(ly - 36)
+        x2 = x1 + 64
+        y2 = y1 + 52
+    else:
+        px, py, pw, ph = pbox
+        pcx = px + pw / 2
+        pcy = py + ph / 2
+        x1 = int(pcx + 116)
+        y1 = int(pcy - 103)
+        x2 = x1 + 64
+        y2 = y1 + 52
+
+    x1 = max(0, x1)
+    y1 = max(0, y1)
+    x2 = min(1280, x2)
+    y2 = min(720, y2)
+
+    if y1 < 560 and y2 > 140:
+        x1 = max(x1, 460)
+
+    fx, fy, _fw, _fh = FIXED_UI_BOTTOM_RIGHT
+    if x2 > fx and y2 > fy:
+        if x1 >= fx:
+            y2 = min(y2, fy)
+        elif y1 >= fy:
+            x2 = min(x2, fx)
+        elif (x2 - fx) <= (y2 - fy):
+            x2 = min(x2, fx)
+        else:
+            y2 = min(y2, fy)
+
+    if x2 - x1 < 20 or y2 - y1 < 20:
+        return None
+    return [x1, y1, x2 - x1, y2 - y1]
+
+
+def _new_badge_region_candidates(items, full_progress_cards, visited_labels=None):
+    """P-038：仅当满星地区卡右上方邻域检出画布「新」角标且未访问过时，返回候选列表。
+
+    排除 FIXED_UI_BOTTOM_RIGHT 与左侧章节选择面板（x < 460 and 140 <= y <= 560），
+    严禁把无「新」角标的满星卡当候选。
+    """
+    visited = set(visited_labels or ())
+    badges = []
+    for text, box, score in items:
+        if not text or box is None:
+            continue
+        if not NEW_BADGE_RE.match(str(text).strip()) or float(score) < 0.3:
+            continue
+        if _overlap(box, FIXED_UI_BOTTOM_RIGHT):
+            continue
+        bx, by, bw, bh = box
+        bcx, bcy = bx + bw / 2, by + bh / 2
+        if bcx < 460 and 140 <= bcy <= 560:
+            continue
+        badges.append((str(text).strip(), box, float(score)))
+
+    if not badges:
+        return []
+
+    candidates = []
+    for prog_item in full_progress_cards:
+        ptext, pbox, pscore = prog_item
+        if _overlap(pbox, FIXED_UI_BOTTOM_RIGHT):
+            continue
+        pcx = pbox[0] + pbox[2] / 2
+        pcy = pbox[1] + pbox[3] / 2
+        label = _card_label(items, prog_item)
+        label_text = label[0].strip() if label else None
+        if label_text and label_text in visited:
+            continue
+
+        matched_badge = None
+        for _btext, bbox, bscore in badges:
+            bcx = bbox[0] + bbox[2] / 2
+            bcy = bbox[1] + bbox[3] / 2
+            if label:
+                lbox = label[1]
+                lcx = lbox[0] + lbox[2] / 2
+                lcy = lbox[1] + lbox[3] / 2
+                dx = bcx - lcx
+                dy = bcy - lcy
+                if 20 <= dx <= 160 and -60 <= dy <= 40:
+                    matched_badge = (bbox, bscore)
+                    break
+            dxp = bcx - pcx
+            dyp = bcy - pcy
+            if 60 <= dxp <= 240 and -130 <= dyp <= -10:
+                matched_badge = (bbox, bscore)
+                break
+
+        if matched_badge is None:
+            continue
+
+        target_box = label[1] if label else pbox
+        candidates.append({
+            "progress": ptext,
+            "box": pbox,
+            "score": float(pscore),
+            "label": label_text,
+            "label_box": label[1] if label else None,
+            "badge_box": matched_badge[0],
+            "click_box": target_box,
+        })
+    return candidates
+
+
+def parse_stage_indicator(items):
+    """P-075：从右下角固定 UI（FIXED_UI_BOTTOM_RIGHT）提取「阶段 X/Y」-> (cur, total)。"""
+    for text, box, _score in items:
+        if not text or box is None:
+            continue
+        if not _overlap(box, FIXED_UI_BOTTOM_RIGHT):
+            continue
+        m = STAGE_INDICATOR_RE.search(str(text))
+        if m:
+            return int(m.group(1)), int(m.group(2))
+    return None
 
 
 def _tab_state(context, image):
@@ -1739,8 +1954,51 @@ class MainStoryAction(CustomAction):
                 break
             direction = "left" if direction == "right" else "right"
 
+        for sw in range(MAX_STAGE_SWITCHES):
+            last_items = _ocr_items(context, _frame(context))
+            if self._try_next_stage(context, last_items):
+                log.warning("主线刷取：第 %d/%d 次阶段翻页后画面变化，重新扫描当前视口",
+                            sw + 1, MAX_STAGE_SWITCHES)
+                if self._scan_viewport(context, index + sw + 1):
+                    return True
+                continue
+            if _SESSION.get("end_of_content"):
+                return True
+            break
+
         log.error("主线刷取：扫完全部视口（共 %d 个），没有可进入的 0/x 区域"
                   "（找到的 0/x 卡片点击无响应，实机为未解锁状态）", index)
+        return False
+
+    def _try_next_stage(self, context, items) -> bool:
+        """P-075：点击右翻页箭头切下一阶段；无变化且已至尽头时记录 end_of_content。"""
+        stage = parse_stage_indicator(items)
+        before = _frame(context)
+        before_hash = _frame_hash(before)
+        _click(context, *STAGE_NEXT_ARROW)
+        time.sleep(1.0)
+        after = _frame(context)
+        after_hash = _frame_hash(after)
+        diff = _frame_diff(before, after)
+        changed = (after_hash != before_hash) or (diff >= 4.0)
+        if changed:
+            log.warning("主线刷取：右翻页成功 stage=%s 灰度差=%.1f", stage, diff)
+            return True
+
+        after_items = _ocr_items(context, after)
+        cur_stage = parse_stage_indicator(after_items) or stage
+        has_unfilled = bool(_progress_candidates(after_items))
+        has_new = bool(_new_badge_region_candidates(
+            after_items, _full_progress_cards(after_items), _SESSION.get("visited_new_labels")))
+        if (cur_stage is not None and cur_stage[0] >= cur_stage[1]) or (not has_unfilled and not has_new):
+            reason = (
+                f"当前模式已推进至最新开放阶段（阶段 {cur_stage[0]}/{cur_stage[1]}），无未通关关卡"
+                if cur_stage is not None
+                else "当前模式已推进至最新开放阶段，无未通关或带「新」角标关卡"
+            )
+            _SESSION["end_of_content"] = True
+            _SESSION["end_of_content_reason"] = reason
+            log.warning("主线刷取：%s", reason)
         return False
 
     def _scan_viewport(self, context, index) -> bool:
@@ -1777,6 +2035,51 @@ class MainStoryAction(CustomAction):
                     }
                     return True
                 log.warning("主线刷取：贴边卡 %r 点击未进章节页（多为未解锁）", text)
+            visited = _SESSION.setdefault("visited_new_labels", set())
+            full_cards = _full_progress_cards(items)
+            new_cands = _new_badge_region_candidates(items, full_cards, visited)
+            if not new_cands and full_cards:
+                extra_items = []
+                for prog_item in full_cards:
+                    _pt, pbox, _ps = prog_item
+                    if _overlap(pbox, FIXED_UI_BOTTOM_RIGHT):
+                        continue
+                    lbl = _card_label(items, prog_item)
+                    lbl_text = lbl[0].strip() if lbl else None
+                    if lbl_text and lbl_text in visited:
+                        continue
+                    probe_roi = _new_badge_probe_roi(pbox, lbl[1] if lbl else None)
+                    if probe_roi is None:
+                        continue
+                    for rtext, rbox, rscore in _ocr_items_roi(context, probe_roi, image):
+                        if (
+                            rtext
+                            and rbox is not None
+                            and NEW_BADGE_RE.match(str(rtext).strip())
+                            and float(rscore) >= 0.3
+                        ):
+                            extra_items.append((rtext, rbox, rscore))
+                if extra_items:
+                    new_cands = _new_badge_region_candidates(
+                        list(items) + extra_items, full_cards, visited
+                    )
+            for cand in new_cands:
+                lbl = cand["label"]
+                if lbl:
+                    visited.add(lbl)
+                tb = cand["click_box"]
+                px = min(1240, max(40, tb[0] + tb[2] // 2))
+                py = min(690, max(40, tb[1] + tb[3] // 2))
+                if _enter_region(context, px, py):
+                    log.warning(
+                        "主线刷取：满星带「新」角标进入区域成功 视口=%d %r 名字=%r 点击=(%d,%d)",
+                        index, cand["progress"], lbl, px, py)
+                    _SESSION["region"] = {
+                        "text": cand["progress"], "box": cand["box"], "score": cand["score"],
+                        "viewport": index, "click": [px, py], "hit": "新角标",
+                    }
+                    return True
+                log.warning("主线刷取：满星带「新」角标 %r (%r) 点击未进可执行关卡", cand["progress"], lbl)
             return False
         for text, box, score in candidates:
             cx = box[0] + box[2] // 2
@@ -1829,6 +2132,22 @@ def _hit(detail=None):
 class MainStoryRecognition(CustomRecognition):
     """给 Pipeline 判断分支用的内存状态；只做判断，不做任何点击。"""
 
+    def _entry_occluded(self, context):
+        """入口位被横幅顶掉时命中；入口还在 / 位置空着都不命中，继续原重试。
+
+        非命中返回 None（返回 False 会被 MaaFW 当成命中，见 _hit 的说明）。
+        """
+        image = _frame(context)
+        items = _ocr_items_roi(context, ROI_ENTRY_SLOT, image)
+        state, texts = entry_slot_state(items)
+        if state == "banner":
+            log.warning(
+                "主线刷取：入口位被遮挡（读到 %s），改走「出击→主线剧情」确定性导航", texts,
+            )
+            return _hit({"state": state, "texts": texts})
+        log.info("主线刷取：入口位判为 %s（读到 %s），继续重试入口识别", state, texts)
+        return None
+
     def analyze(self, context, argv):
         param = _param(getattr(argv, "custom_recognition_param", None))
         expected = str(param.get("expected", ""))
@@ -1856,10 +2175,18 @@ class MainStoryRecognition(CustomRecognition):
                 return _hit({"count": n})
             return None
 
+        if expected == "entry:occluded":
+            return self._entry_occluded(context)
+
         if expected == "level:story":
             level = _SESSION.get("level") or {}
             if level.get("story"):
                 return _hit({"level": level.get("text")})
+            return None
+
+        if expected == "region:end_of_content":
+            if _SESSION.get("end_of_content"):
+                return _hit({"reason": _SESSION.get("end_of_content_reason", "")})
             return None
 
         log.error("主线刷取：未知状态 %s", expected)

@@ -48,11 +48,6 @@
     "timeout": 120000,
     "$__mpe_code": { "position": { "x": 60, "y": 1420 } }
   },
-  "导航到_周本选择页": {
-    "next": ["导航识别_周本选择页", "导航边_活动探索到周本选择", "[JumpBack]导航到_活动探索选择页"],
-    "timeout": 120000,
-    "$__mpe_code": { "position": { "x": 60, "y": 1600 } }
-  },
 
   "导航边_主界面到基地": {
     "recognition": "OCR", "expected": ["基地"], "roi": [527, 600, 153, 110], "threshold": 0.2,
@@ -102,18 +97,12 @@
     "next_doc": "迁移改造：点击 OCR 命中文字中心（文字在「活动探索」卡片内），替代上游绝对 target [548,75,188,80]（位置等价）",
     "$__mpe_code": { "position": { "x": 410, "y": 1420 } }
   },
-  "导航边_活动探索到周本选择": {
-    "recognition": "OCR", "expected": ["碎星虚影"], "roi": [350, 350, 440, 230], "threshold": 0.2,
-    "action": "Click", "post_delay": 2800, "next": ["导航识别_周本选择页", "导航边_活动探索到周本选择"],
-    "next_doc": "迁移改造：点击 OCR 命中文字中心（文字在「碎星虚影」卡片内），替代上游绝对 target [453,430,306,120]（位置等价）",
-    "$__mpe_code": { "position": { "x": 410, "y": 1600 } }
-  },
 
   "导航识别_主界面": { "recognition": "OCR", "expected": ["基地", "任务", "编队"], "roi": [493, 580, 773, 137], "threshold": 0.2, "action": "DoNothing", "$__mpe_code": { "position": { "x": 1120, "y": 80 } } },
   "导航识别_基地总览": { "recognition": "OCR", "expected": ["基地建造", "驻员状况"], "roi": [30, 430, 350, 250], "threshold": 0.2, "action": "DoNothing", "$__mpe_code": { "position": { "x": 1120, "y": 190 } } },
   "导航识别_基地建筑列表": { "recognition": "OCR", "expected": ["行星指挥部", "原料交易所"], "roi": [100, 100, 1080, 560], "threshold": 0.2, "action": "DoNothing", "$__mpe_code": { "position": { "x": 1120, "y": 300 } } },
   "导航识别_驻员状况": { "recognition": "OCR", "expected": ["驻员预设"], "roi": [900, 80, 340, 580], "threshold": 0.2, "action": "DoNothing", "$__mpe_code": { "position": { "x": 1120, "y": 410 } } },
-  "导航识别_自己的订单库": { "recognition": "OCR", "expected": ["好友交付记录", "制作素材"], "roi": [20, 60, 180, 460], "threshold": 0.2, "action": "DoNothing", "next_doc": "迁移修正：roi 从右下卡片区改到左侧栏（B服 3.3.1 实机 2026-11-01：「制作素材」「好友交付记录」在左侧竖栏）", "$__mpe_code": { "position": { "x": 1120, "y": 520 } } },
+  "导航识别_自己的订单库": { "recognition": "OCR", "expected": ["好友交付记录"], "roi": [20, 60, 180, 500], "threshold": 0.2, "action": "DoNothing", "next_doc": "迁移修正：roi 从右下卡片区改到左侧栏（B服 3.3.1 实机 2026-11-01：「制作素材」「好友交付记录」在左侧竖栏）。2026-11-25 P-176：原先 expected 含「制作素材」且 roi 底边只到 y=520，会把好友的订单库也认成自己的（好友页左栏同位置是「点赞」与「制作素材」）；现只认「好友交付记录」并把 roi 放宽到 y=560 —— 实拍帧离线 OCR：自己的库 (79,522,99,20) 分数 0.995，好友库只有「点赞」(111,520,36,23) 无该文本", "$__mpe_code": { "position": { "x": 1120, "y": 520 } } },
   "导航识别_好友订单库": { "recognition": "OCR", "expected": ["好友交付次数共享", "点赞"], "roi": [40, 40, 1200, 650], "threshold": 0.2, "action": "DoNothing", "$__mpe_code": { "position": { "x": 1120, "y": 630 } } },
   "导航识别_任务日常": { "recognition": "OCR", "expected": ["日常"], "roi": [20, 80, 240, 240], "threshold": 0.2, "action": "DoNothing", "$__mpe_code": { "position": { "x": 1120, "y": 740 } } },
   "导航识别_任务周常": { "recognition": "OCR", "expected": ["周常"], "roi": [20, 180, 240, 240], "threshold": 0.2, "action": "DoNothing", "$__mpe_code": { "position": { "x": 1120, "y": 850 } } },
@@ -150,6 +139,5 @@
   "导航识别_芯片嵌合关卡": { "recognition": "OCR", "expected": ["1层", "2层", "3层", "4层", "5层"], "roi": [1040, 100, 220, 550], "threshold": 0.2, "action": "DoNothing", "$__mpe_code": { "position": { "x": 1900, "y": 960 } } },
   "导航识别_跃升行动": { "recognition": "OCR", "expected": ["自然跃升", "人造跃升", "生命跃升"], "roi": [80, 60, 520, 600], "threshold": 0.2, "action": "DoNothing", "$__mpe_code": { "position": { "x": 1900, "y": 1070 } } },
   "导航识别_跃升行动关卡": { "recognition": "OCR", "expected": ["1层", "2层"], "roi": [1040, 100, 220, 550], "threshold": 0.2, "action": "DoNothing", "$__mpe_code": { "position": { "x": 1900, "y": 1180 } } },
-  "导航识别_活动探索选择页": { "recognition": "OCR", "expected": ["碎星虚影", "永境战域", "异态侵蚀"], "roi": [260, 250, 940, 400], "threshold": 0.2, "action": "DoNothing", "$__mpe_code": { "position": { "x": 1900, "y": 1290 } } },
-  "导航识别_周本选择页": { "recognition": "OCR", "expected": ["戈里刻虚影", "诺斯虚影", "尼克罗虚影"], "roi": [30, 170, 760, 500], "threshold": 0.2, "action": "DoNothing", "$__mpe_code": { "position": { "x": 1900, "y": 1400 } } }
+  "导航识别_活动探索选择页": { "recognition": "OCR", "expected": ["碎星虚影", "永境战域", "异态侵蚀"], "roi": [260, 250, 940, 400], "threshold": 0.2, "action": "DoNothing", "$__mpe_code": { "position": { "x": 1900, "y": 1290 } } }
 }

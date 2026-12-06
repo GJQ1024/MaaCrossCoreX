@@ -5,13 +5,18 @@
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
-_AGENT_DIR = Path(__file__).resolve().parent.parent / "agent"
+# 红测用：MCC_RESOURCE_STATS_AGENT_DIR 指向改前备份目录，测试老实现必须变红。
+_AGENT_DIR = Path(os.environ.get("MCC_RESOURCE_STATS_AGENT_DIR")
+                  or (Path(__file__).resolve().parent.parent / "agent"))
 if str(_AGENT_DIR) not in sys.path:
     sys.path.insert(0, str(_AGENT_DIR))
 
@@ -52,6 +57,10 @@ def test_parse_functions():
     check("parse_ap 正常格式", parse_ap("201/240") == {"current": 201, "max": 240})
     check("parse_ap 全角斜杠", parse_ap("200／240") == {"current": 200, "max": 240})
     check("parse_ap 纯数字容错", parse_ap("200") == {"current": 200, "max": None})
+    check("parse_ap 空格分隔", parse_ap("72 240") == {"current": 72, "max": 240})
+    # P-136：240 只是切分锚点，不写进结果；上限未在文本中出现 → max None
+    check("parse_ap OCR 噪声", parse_ap("5HZ1240") == {"current": 51, "max": None})
+    check("parse_ap 缺斜杠", parse_ap("/3/240") == {"current": 3, "max": 240})
     check("parse_ap 无效返回None", parse_ap("abc") is None)
 
 
@@ -180,6 +189,200 @@ def test_summary_format():
     print(f"     摘要: {summary}")
 
 
+class _FakeController:
+    def __init__(self, image=None):
+        self._image = image
+
+    def post_screencap(self):
+        return self
+
+    def wait(self):
+        return self
+
+    def get(self):
+        return self._image
+
+
+def _fake_context():
+    return SimpleNamespace(tasker=SimpleNamespace(controller=_FakeController()))
+
+
+def _argv(task: str, phase: str, account: str):
+    return SimpleNamespace(
+        custom_action_param=json.dumps({"task": task, "phase": phase, "account": account})
+    )
+
+
+def _last_line(account: str) -> dict:
+    lines = rs.jsonl_path(account).read_text(encoding="utf-8").strip().split("\n")
+    return json.loads(lines[-1])
+
+
+def _readings(coin: int, gem: int = 500, ap: int = 200):
+    return {
+        "ap": ResourceReading("ap", "体力", {"current": ap, "max": 240}, f"{ap}/240", 0.99, success=True),
+        "coin": ResourceReading("coin", "金币", coin, str(coin), 0.99, success=True),
+        "gem": ResourceReading("gem", "粲晶", gem, str(gem), 0.99, success=True),
+    }
+
+
+def test_no_pair_before_does_not_block():
+    """P-177：无配对 before 只标注缺失，不阻断任务、不写假 0、三处可见。"""
+    print("\n[6] 无配对 before 不阻断")
+    account = "test_no_pair"
+    old_read = rs.read_resources
+    old_frame = rs._save_stats_frame
+    old_steps = rs.diag._STEP_FILE
+    frame_calls = []
+    steps_dir = Path(tempfile.mkdtemp(prefix="resource_stats_steps_"))
+    try:
+        rs.read_resources = lambda context, image: _readings(1000)
+        rs.diag._STEP_FILE = steps_dir / "task_steps.jsonl"
+
+        def fake_frame(context, image=None):
+            frame_calls.append(True)
+            return "logs/mask_fail/fake_no_pair.png"
+
+        rs._save_stats_frame = fake_frame
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            ok = rs.ResourceStatsAction().run(_fake_context(), _argv("FreeGift", "after", account))
+        rec = _last_line(account)
+        panel = buf.getvalue()
+        steps = [json.loads(line) for line in rs.diag._STEP_FILE.read_text(encoding="utf-8").splitlines()]
+    finally:
+        rs.read_resources = old_read
+        rs._save_stats_frame = old_frame
+        rs.diag._STEP_FILE = old_steps
+        with rs._SESSION_LOCK:
+            rs._SESSION.clear()
+
+    check("无配对 before 不阻断任务", ok is True)
+    check("report 标 stats_missing=no_pair_before", rec.get("stats_missing") == "no_pair_before")
+    check("delta 全 null（不写假 0）", all(v is None for v in rec["delta"].values()))
+    check("证据帧写进记录", rec.get("frame") == "logs/mask_fail/fake_no_pair.png")
+    check("留帧被调用", len(frame_calls) == 1)
+    check("面板 warn 含 stats_missing", "warn" in panel and "stats_missing=no_pair_before" in panel)
+    check("task_steps 有 skip 通道", any(
+        row.get("result") == "skip" and "SKIP_no_pair_before" in row.get("stage", "") for row in steps))
+
+
+def test_paired_before_still_records_stats():
+    """正常配对仍产出统计：delta 与 before_ts 都在，且不带 stats_missing。"""
+    print("\n[7] 正常配对仍产出统计")
+    account = "test_pair_ok"
+    old_read = rs.read_resources
+    old_steps = rs.diag._STEP_FILE
+    steps_dir = Path(tempfile.mkdtemp(prefix="resource_stats_steps_"))
+    try:
+        rs.diag._STEP_FILE = steps_dir / "task_steps.jsonl"
+        rs.read_resources = lambda context, image: _readings(1000)
+        ok_before = rs.ResourceStatsAction().run(_fake_context(), _argv("DailyRewards", "before", account))
+        rs.read_resources = lambda context, image: _readings(1200, gem=520)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            ok_after = rs.ResourceStatsAction().run(_fake_context(), _argv("DailyRewards", "after", account))
+        rec = _last_line(account)
+    finally:
+        rs.read_resources = old_read
+        rs.diag._STEP_FILE = old_steps
+        with rs._SESSION_LOCK:
+            rs._SESSION.clear()
+
+    check("before 成功", ok_before is True)
+    check("after 成功", ok_after is True)
+    check("coin 差值 +200", rec["delta"]["coin"] == 200)
+    check("gem 差值 +20", rec["delta"]["gem"] == 20)
+    check("配对记录不带 stats_missing", "stats_missing" not in rec)
+    check("before_ts 指向配对的 before", rec.get("before_ts"))
+
+
+def test_uid_account_resolution_and_fallback():
+    """同实例不同 UID 写不同文件且 record['account'] == stem；无 UID 回退实例名。"""
+    print("\n[8] UID 账号解析与回退")
+    tmp_dir = Path(tempfile.mkdtemp(prefix="resource_stats_uid_"))
+    cache_file = tmp_dir / "account_current.json"
+    old_env = {
+        "ACCOUNT_CURRENT_PATH": os.environ.get("ACCOUNT_CURRENT_PATH"),
+        "MAA_INSTANCE_CONFIG": os.environ.get("MAA_INSTANCE_CONFIG"),
+        "MFA_INSTANCE_ID": os.environ.get("MFA_INSTANCE_ID"),
+    }
+    old_read = rs.read_resources
+    try:
+        os.environ["ACCOUNT_CURRENT_PATH"] = str(cache_file)
+        os.environ["MAA_INSTANCE_CONFIG"] = "config/instances/inst_A.json"
+        os.environ["MFA_INSTANCE_ID"] = "inst_A"
+        rs.read_resources = lambda context, image: _readings(1000)
+
+        # 1) 同实例下 UID 10001
+        cache_file.write_text(json.dumps({"instance": "inst_A", "uid": "10001"}), encoding="utf-8")
+        check("resolve_account_id 命中 UID 10001", rs.resolve_account_id() == "10001")
+        rs.ResourceStatsAction().run(_fake_context(), SimpleNamespace(
+            custom_action_param=json.dumps({"task": "DailyExplore", "phase": "before"})
+        ))
+        rs.ResourceStatsAction().run(_fake_context(), SimpleNamespace(
+            custom_action_param=json.dumps({"task": "DailyExplore", "phase": "after"})
+        ))
+        p1 = rs.jsonl_path("10001")
+        check("10001 jsonl 存在", p1.is_file())
+        recs1 = [json.loads(l) for l in p1.read_text(encoding="utf-8").splitlines() if l.strip()]
+        check("10001 record['account'] == stem", all(r["account"] == p1.stem == "10001" for r in recs1))
+
+        # 2) 同实例切换 UID 20002
+        cache_file.write_text(json.dumps({"instance": "inst_A", "uid": "20002"}), encoding="utf-8")
+        check("resolve_account_id 命中 UID 20002", rs.resolve_account_id() == "20002")
+        rs.ResourceStatsAction().run(_fake_context(), SimpleNamespace(
+            custom_action_param=json.dumps({"task": "DailyExplore", "phase": "before"})
+        ))
+        p2 = rs.jsonl_path("20002")
+        check("20002 与 10001 文件隔离", p2 != p1 and p2.is_file())
+        recs2 = [json.loads(l) for l in p2.read_text(encoding="utf-8").splitlines() if l.strip()]
+        check("20002 record['account'] == stem", all(r["account"] == p2.stem == "20002" for r in recs2))
+
+        # 3) cache 属于其他实例或损坏或无 UID 时回退实例名
+        cache_file.write_text(json.dumps({"instance": "inst_B", "uid": "99999"}), encoding="utf-8")
+        check("实例不匹配时回退 inst_A", rs.resolve_account_id() == "inst_A")
+        cache_file.write_text("{bad json", encoding="utf-8")
+        check("cache 损坏时安全回退 inst_A", rs.resolve_account_id() == "inst_A")
+        cache_file.unlink()
+        check("cache 缺失时安全回退 inst_A", rs.resolve_account_id() == "inst_A")
+        os.environ.pop("MAA_INSTANCE_CONFIG", None)
+        os.environ.pop("MFA_INSTANCE_ID", None)
+        check("无实例配置时回退 default", rs.resolve_account_id() == "default")
+    finally:
+        rs.read_resources = old_read
+        with rs._SESSION_LOCK:
+            rs._SESSION.clear()
+        for k, v in old_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def test_daily_explore_pipeline_and_chip_overrides():
+    """检查 DailyExplore before/after 配对与 8 个芯片方案 override 路由。"""
+    print("\n[9] DailyExplore pipeline 与芯片方案路由")
+    root = Path(__file__).resolve().parent.parent
+    explore = json.loads((root / "assets/resource/pipeline/base/每日探索.json").read_text(encoding="utf-8"))
+    potion = json.loads((root / "assets/resource/pipeline/base/每日探索-体力药.json").read_text(encoding="utf-8"))
+    iface = json.loads((root / "assets/interface.json").read_text(encoding="utf-8-sig"))
+
+    task = next(t for t in iface["task"] if t["name"] == "每日探索")
+    check("每日探索 entry 为 每日探索_资源前", task["entry"] == "每日探索_资源前")
+    check("每日探索_资源前 param", explore["每日探索_资源前"]["custom_action_param"] == {"task": "DailyExplore", "phase": "before"})
+    check("每日探索_资源后 param", explore["每日探索_资源后"]["custom_action_param"] == {"task": "DailyExplore", "phase": "after"})
+    check("每日探索_资源后 next", explore["每日探索_资源后"]["next"] == ["通用_回主界面并结束"])
+    check("每日探索_燃料补给 next", explore["每日探索_燃料补给"]["next"] == ["每日探索_回主界面"])
+    check("每日探索_计划结束收尾 next", potion["每日探索_计划结束收尾"]["next"] == ["每日探索_回主界面"])
+    check("每日探索 task override 扫荡结束", task["pipeline_override"]["扫荡结束"]["next"] == ["每日探索_回主界面"])
+
+    chip_cases = [c for c in iface["option"]["关卡选择"]["cases"] if "嵌合（" in c["name"]]
+    check("8 个芯片方案存在", len(chip_cases) == 8)
+    check("8 个芯片方案扫荡结束指向每日探索_回主界面",
+          all(c["pipeline_override"]["扫荡结束"]["next"] == ["每日探索_回主界面"] for c in chip_cases))
+
+
 def main():
     print(f"测试数据目录: {_TMP}")
     test_parse_functions()
@@ -187,6 +390,10 @@ def main():
     test_account_isolation()
     test_multi_task_attribution()
     test_summary_format()
+    test_no_pair_before_does_not_block()
+    test_paired_before_still_records_stats()
+    test_uid_account_resolution_and_fallback()
+    test_daily_explore_pipeline_and_chip_overrides()
     print(f"\n=== 结果: {PASS} passed, {FAIL} failed ===")
     sys.exit(1 if FAIL else 0)
 

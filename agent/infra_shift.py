@@ -57,6 +57,19 @@ _POWER_ROI_REF = [980, 15, 300, 100]
 _MODAL_ROI_REF = [200, 120, 880, 500]
 _PRESET_BTN_DX_REF = 672
 _PRESET_BTN_DY_REF = 4
+# P-222（2026-11-26）：上面这组固定偏移只作兜底。它当时是按滚动**动画中间帧**
+# 标定的（合成工厂名框 y=356）；画面静止后名框 y=342、同行「驻员预设」实为
+# y=335..356，偏移算出 y=360，比按钮底边低 4px → 点击落空 → 弹窗没打开 →
+# 该设施被判失败 → 整轮换班废掉。现在优先 OCR 同一行的「驻员预设」文字框、
+# 点它的中心；只有读不到该文字时才回退固定偏移。
+_PRESET_TEXT = "驻员预设"
+# 「驻员预设」在所有设施行都落在同一列（实测 x=973..1049），整列 OCR 后按行 y 就近配对。
+_PRESET_COL_ROI_REF = [880, 40, 320, 640]
+_PRESET_ROW_TOL_REF = 30      # 文字框与设施名框的 y 中心差超过这个像素就不算同一行
+_PRESET_CLICK_TRIES = 2       # 弹窗没开时最多点几次（含第一次）
+_ROW_SETTLE_TRIES = 4         # 滚动后最多抓几帧来等画面稳定
+_ROW_SETTLE_DY_REF = 2        # 连续两帧同名框 y 差 ≤2px 视为稳定
+_ROW_SETTLE_WAIT = 0.5        # 两帧之间等多久（秒）
 _MODAL_BADGE_DX_REF = (23, 146, 267)
 _MODAL_BADGE_DY_REF = 125
 # 5 槽设施的弹窗头像列（实测 03:21 挖掘矿场弹窗：相对「预设N」标题框左边 +24/+160/+288/+412/+546）
@@ -364,11 +377,50 @@ def _modal_row_red(context, image, header_box, slot_count):
     return None if slots is None else max(slot["red"] for slot in slots)
 
 
+def _preset_button_box(context, image, name_box):
+    """同一行「驻员预设」文字框；读不到返回 None。
+
+    整列 OCR 后按行 y 中心就近配对：该文字在所有设施行都在同一列，唯一的区分是 y。
+    """
+    if not name_box:
+        return None
+    sy = image.shape[0] / float(mood.REF_H)
+    row_cy = name_box[1] + name_box[3] / 2.0
+    tol = _PRESET_ROW_TOL_REF * sy
+    best = None
+    for text, box, _score in _ocr_all(context, image, _scaled_roi(_PRESET_COL_ROI_REF, image)):
+        if _PRESET_TEXT not in text:
+            continue
+        dy = abs(box[1] + box[3] / 2.0 - row_cy)
+        if dy > tol:
+            continue
+        if best is None or dy < best[0]:
+            best = (dy, box)
+    return best[1] if best else None
+
+
 def _click_preset_button(context, name_box, image):
+    """点开驻员预设弹窗：优先点同一行 OCR 到的「驻员预设」文字框中心。
+
+    历史（P-222）：2026-11-26 17:27:25 那次点击用的是固定偏移 (+672,+4)，而名框来自
+    滚动动画中间帧 y=356；画面静止后名框 y=342、按钮实为 y=335..356，偏移算出 y=360
+    比按钮低 4px → 弹窗没打开 → 合成工厂被判失败 → 整轮换班废掉。
+    所以固定偏移降级为兜底，只在同一行读不到「驻员预设」时使用。
+    返回实际点击点，供调用方记录「第几次点在哪儿」。
+    """
+    box = _preset_button_box(context, image, name_box)
+    if box:
+        x = box[0] + box[2] // 2
+        y = box[1] + box[3] // 2
+        _click(context, x, y)
+        return x, y
     sx, sy = _scale(image)
-    x = name_box[0] + _PRESET_BTN_DX_REF * sx
-    y = name_box[1] + _PRESET_BTN_DY_REF * sy
+    x = int(name_box[0] + _PRESET_BTN_DX_REF * sx)
+    y = int(name_box[1] + _PRESET_BTN_DY_REF * sy)
+    _note("预设按钮：同一行没读到「%s」文字框，回退固定偏移 (+%d,+%d) 点 (%d,%d)"
+          % (_PRESET_TEXT, _PRESET_BTN_DX_REF, _PRESET_BTN_DY_REF, x, y))
     _click(context, x, y)
+    return x, y
 
 
 # ---------------------------------------------------------------- 配置
@@ -424,15 +476,41 @@ def _preferred_presets():
 
 # ---------------------------------------------------------------- 复核
 
+def _stable_row(context, name, tries=_ROW_SETTLE_TRIES):
+    """抓帧读名框，要求连续两帧同名框 y 差 ≤2px 才算稳定。返回 (box, image, stable)。
+
+    P-222：滚动后第一帧常是动画中间帧（2026-11-26 17:27:25 读到合成工厂名框 y=356，
+    2.3s 后静止帧 y=342）。拿中间帧的 y 去点按钮，竖向能差 14px，直接落空。
+    """
+    box = prev = None
+    image = None
+    for attempt in range(max(1, tries)):
+        image = _shot(context)
+        sy = image.shape[0] / float(mood.REF_H)
+        box = mood.ocr_name_boxes(context, image).get(name)
+        if box is not None:
+            tol = max(1, int(round(_ROW_SETTLE_DY_REF * sy)))
+            if prev is not None and abs(box[1] - prev[1]) <= tol:
+                return box, image, True
+            prev = box
+        if attempt + 1 < tries:
+            _sleep(_ROW_SETTLE_WAIT)
+    return box, image, False
+
+
 def _locate_row(context, name, max_scroll=4):
     for _ in range(max_scroll + 1):
-        image = _shot(context)
-        boxes = mood.ocr_name_boxes(context, image)
-        box = boxes.get(name)
+        box, image, stable = _stable_row(context, name)
+        if not box:
+            _scroll_down(context)
+            continue
         sy = image.shape[0] / float(mood.REF_H)
-        if box and 150 * sy <= box[1] <= 560 * sy:
+        if 150 * sy <= box[1] <= 560 * sy:
+            if not stable:
+                _note("%s：行定位 %d 帧没等到稳定，按最新帧 y=%d 继续"
+                      % (name, _ROW_SETTLE_TRIES, box[1]))
             return box, image
-        _scroll_down(context) if (box and box[1] > 560 * sy) or not box else _scroll_up_one(context)
+        _scroll_down(context) if box[1] > 560 * sy else _scroll_up_one(context)
     return None, None
 
 
@@ -457,6 +535,20 @@ def _mischief(baseline, current_rows, target, globs_before, globs_after, handled
 
 # ---------------------------------------------------------------- 主流程
 
+def _close_modal_if_open(context):
+    """失败后继续下一设施前的收尾：只有确实开着预设弹窗才按返回。
+
+    判据是能不能解析出「预设N」；不在设施列表面板上盲按返回——那会退出基建面板，
+    反而让后面的设施全部定位失败。
+    """
+    image = _shot(context)
+    if not _parse_presets(context, image):
+        return False
+    _note("收尾：预设弹窗仍开着，按返回关闭后继续下一设施")
+    _back(context)
+    return True
+
+
 def _process_facility(context, name, baseline, preferred, handled=()):
     sx_note = ""
     box, image = _locate_row(context, name)
@@ -471,12 +563,29 @@ def _process_facility(context, name, baseline, preferred, handled=()):
         return True
     _note("%s：检测到红脸槽位 %s" % (name, before_row["red_slots"]))
 
-    _click_preset_button(context, box, image)
-    _sleep(1.5)
-    presets = _collect_presets(context)
+    presets = {}
+    click_point = None
+    for attempt in range(1, _PRESET_CLICK_TRIES + 1):
+        click_point = _click_preset_button(context, box, image)
+        _sleep(1.5)
+        presets = _collect_presets(context)
+        if presets:
+            if attempt > 1:
+                _note("%s：第 %d 次点击后弹窗才读到预设（落点 %s）"
+                      % (name, attempt, click_point))
+            break
+        _note("%s：第 %d/%d 次点预设按钮后弹窗仍为空（落点 %s）"
+              % (name, attempt, _PRESET_CLICK_TRIES, click_point))
+        if attempt < _PRESET_CLICK_TRIES:
+            # 上一次落点可能来自动画中间帧：重新定位（内部会等画面稳定）再点一次
+            box, image = _locate_row(context, name)
+            if not box:
+                _note("%s：重定位失败，放弃重试" % name)
+                break
     if not presets:
         _save(_shot(context), "fail_modal_%s" % name)
-        _note("%s：预设弹窗没读到任何预设" % name)
+        _note("%s：预设弹窗没读到任何预设（已点 %d 次，最后落点 %s）"
+              % (name, _PRESET_CLICK_TRIES, click_point))
         return False
 
     working = [n for n, row in presets.items() if row.get("button") == "工作中"]
@@ -627,13 +736,23 @@ def run_shift(context) -> bool:
         _note("interface.json 预设覆盖：%s" % preferred)
 
     handled = []
+    skipped = []
     for name in [n for n in mood.PRODUCTION_FACILITIES if n in red_rows]:
         _note("开始处理 %s" % name)
         if not _process_facility(context, name, rows, preferred, handled):
-            return False
+            # P-222：单个设施失败只记 skipped，不再把整轮换班判死——否则一个设施偶发
+            # 点空（2026-11-26 17:26:35 run 的合成工厂）就会让其余设施全部不换。
+            _note("%s：本次换班失败，记 skipped 后继续下一设施" % name)
+            _close_modal_if_open(context)
+            skipped.append(name)
+            continue
         handled.append(name)
-    _note("本轮换班结束，用时完成")
-    _report_next_run(swapped=True)
+    if skipped:
+        _note("本轮换班结束：换班 %d 个设施，跳过 %d 个 %s（需人工复核）"
+              % (len(handled), len(skipped), "、".join(skipped)))
+    else:
+        _note("本轮换班结束，用时完成")
+    _report_next_run(swapped=bool(handled))
     return True
 
 

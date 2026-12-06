@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import difflib
 import json
 import logging
 import os
@@ -40,6 +41,14 @@ import ui_common
 log = logging.getLogger("laa.chip_filter")
 
 RESULT_FILE = PROJECT_ROOT / "config" / "chip_scan_latest.json"
+
+# 芯片整理的可选「筛选范围」（2026-11-25 P-179）：勾选后先把仓库页的筛选面板设好，
+# 只读筛选后的芯片；不勾则维持「按容量逐张读全部」。三个 option 都不带
+# pipeline_override，勾选结果由壳写进实例配置的 selected_cases（同异星灰域那类）。
+SCOPE_QUALITY_OPTION = "芯片整理_芯片品质"
+SCOPE_SKILL_OPTION = "芯片整理_主技能"
+SCOPE_LEVEL_OPTION = "芯片整理_主技能等级"
+SCOPE_LEVEL_PREFIX = "主技能等级"
 
 WAREHOUSE_BUTTON = (1723, 63)  # 芯片筛选1.0 图1“仓库按钮”标注中心。
 ITEM_TAB = (1510, 70)
@@ -89,6 +98,27 @@ VISIBLE_SLOTS = tuple(
     for col, x in enumerate(CHIP_COLUMNS)
 )
 
+def canonical_skill_name(text, choices=None, cutoff=0.7):
+    """把 OCR 文本归一到技能名。
+
+    先做子串命中（容忍 OCR 多出图标文字），再退到相似度匹配：
+    「瞄淮」「瞄准。」这类近似读法不能被整条丢掉，否则 4 行读不齐就整张芯片算失败。
+    """
+    clean = normalize_ocr(str(text or ""))
+    pool = list(choices or ALL_SKILLS)
+    if len(clean) < 2:
+        return None
+    for value in pool:
+        if value in clean:
+            return value
+    best, best_ratio = None, cutoff
+    for value in pool:
+        ratio = difflib.SequenceMatcher(None, clean, value).ratio()
+        if ratio >= best_ratio:
+            best, best_ratio = value, ratio
+    return best
+
+
 DETAIL_NAME_ROIS = (
     [790, 308, 225, 56],
     [790, 383, 225, 56],
@@ -110,6 +140,20 @@ def parse_decompose_selected_count(text):
     return int(match.group(1)) if match else None
 
 
+_LEVEL_TRAILING_NOISE = " （(）)【】[]④+·…、,，:：-—_"
+
+
+def trim_level_text(text):
+    """Strip trailing UI noise so 等级.1（ still parses as level 1.
+
+    P-215: on the 2026-11-26 12:02 R5 扩大 detail card the third row OCR text was
+    "等级.1（" (a stray bracket glued to the label). parse_level anchors on the
+    digit at the end of the string, so the row was dropped, the four-row card yielded only
+    three levels and the stability check failed (lock step skipped).
+    """
+    return str(text or "").strip().rstrip(_LEVEL_TRAILING_NOISE).strip()
+
+
 def parse_detail_level_cluster(texts):
     """Parse one visual level row, including the game's narrow level-1 glyph.
 
@@ -120,7 +164,7 @@ def parse_detail_level_cluster(texts):
     """
     values = [str(text or "") for text in texts]
     for text in values:
-        level = parse_level(text)
+        level = parse_level(trim_level_text(text))
         if level is not None:
             return level
     normalized = [normalize_ocr(text) for text in values]
@@ -151,6 +195,55 @@ def instance_config_path():
         for root in (PROJECT_ROOT, PROJECT_ROOT / "install", PROJECT_ROOT / "gui")
     ]
     return next((path for path in candidates if path.exists()), candidates[0])
+
+
+def _case_list(options, name):
+    raw = (options.get(name) or {}).get("selected_cases") or []
+    picked = []
+    for item in raw:
+        text = str(item).strip()
+        if text and text not in picked:
+            picked.append(text)
+    return picked
+
+
+def parse_scope_options(options):
+    """把三个勾选项读成筛选范围；某一维为空列表就表示这一维不过滤。"""
+    levels = []
+    for item in _case_list(options, SCOPE_LEVEL_OPTION):
+        text = item[len(SCOPE_LEVEL_PREFIX):] if item.startswith(SCOPE_LEVEL_PREFIX) else item
+        text = text.strip()
+        if text in ("1", "2", "3") and text not in levels:
+            levels.append(text)
+    return {
+        "qualities": _case_list(options, SCOPE_QUALITY_OPTION),
+        "skills": _case_list(options, SCOPE_SKILL_OPTION),
+        "levels": levels,
+    }
+
+
+def scope_is_active(scope):
+    scope = scope or {}
+    return any(scope.get(key) for key in ("qualities", "skills", "levels"))
+
+
+def scope_passes(scope):
+    """筛选范围 → 逐组 (品质, 主技能, 等级)；面板每维只能选一个，所以按组合分组跑。
+
+    全空时给出一组空条件，代表「不设筛选、按容量读全部」。
+    """
+    scope = scope or {}
+
+    def dim(key):
+        values = [str(item).strip() for item in (scope.get(key) or []) if str(item).strip()]
+        return values or [""]
+
+    return [
+        {"quality": quality, "skill": skill, "level": level}
+        for quality in dim("qualities")
+        for skill in dim("skills")
+        for level in dim("levels")
+    ]
 
 
 class ChipFilterFlow(CustomAction):
@@ -290,9 +383,10 @@ class ChipFilterFlow(CustomAction):
             return {
                 "cleanup": test_mode in ("cleanup", "both"),
                 "filter": test_mode in ("filter", "both"),
+                "scope": {},
             }
         if os.environ.get("LAA_CHIP_FILTER_PREVIEW") == "1":
-            return {"cleanup": False, "filter": True}
+            return {"cleanup": False, "filter": True, "scope": {}}
         try:
             data = json.loads(instance_config_path().read_text(encoding="utf-8-sig"))
             task = next(
@@ -303,10 +397,93 @@ class ChipFilterFlow(CustomAction):
             return {
                 "cleanup": int(options.get("清理四星及以下芯片", {}).get("index", 0)) == 1,
                 "filter": int(options.get("根据自定义设置锁定/解锁仓库内芯片", {}).get("index", 0)) == 1,
+                "scope": parse_scope_options(options),
             }
         except Exception as exc:
-            log.warning("读取芯片筛选-仓库选项失败，按全部未勾选处理：%s", exc)
-            return {"cleanup": False, "filter": False}
+            log.warning("读取芯片整理选项失败，按全部未勾选处理：%s", exc)
+            return {"cleanup": False, "filter": False, "scope": {}}
+
+    def _filter_button_active(self, context, image=None):
+        """仓库页顶栏按钮是否已变成金色「筛选中」——这是游戏里唯一能读的筛选信号。
+
+        容量读数是仓库总数，筛选后不变（449/600 仍是 449/600），所以不能拿它判断。
+        """
+        from chip_build_select import WAREHOUSE_FILTER_ROI, _find_text, _shot
+
+        if image is None:
+            image = _shot(context)
+        return _find_text(context, image, WAREHOUSE_FILTER_ROI, ["筛选中"], exact=True) is not None
+
+    def _apply_scope(self, context, quality="", skill="", level=""):
+        """把筛选范围设到仓库页面板上；三个条件都为空时只清掉上一次遗留的筛选。
+
+        复用「芯片制造」已在生产用的面板机件（chip_build_select）。任何一步失败都
+        fail-closed：返回 False，调用方不得再点任何芯片，避免在没设筛选的列表上
+        把整仓库当成筛选结果乱读。
+        """
+        from chip_build_select import (
+            QUALITY_POINTS,
+            _click_point,
+            _confirm_panel,
+            _ensure_panel,
+            _find_and_click_panel_text,
+            _reset_panel,
+        )
+
+        wanted = {
+            "quality": (quality or "").strip(),
+            "skill": (skill or "").strip(),
+            "level": (level or "").strip(),
+        }
+        active = any(wanted.values())
+        if not active:
+            if not self._filter_button_active(context):
+                log.info("筛选范围：未勾选（使用全部），仓库页当前也没有筛选")
+                return True
+            log.info("筛选范围：未勾选（使用全部），清掉上一次遗留的筛选")
+            if not _ensure_panel(context):
+                log.error("筛选范围：仓库页筛选面板打不开，本轮不读任何芯片")
+                return False
+            if not _reset_panel(context):
+                return False
+            if not _confirm_panel(context):
+                return False
+            if self._filter_button_active(context):
+                log.error("筛选范围：已点确定，仓库页按钮却仍是「筛选中」，本轮不读任何芯片")
+                return False
+            return True
+
+        log.info(
+            "筛选范围：品质=%s 主技能=%s 主技能等级=%s",
+            wanted["quality"] or "全部", wanted["skill"] or "全部", wanted["level"] or "全部",
+        )
+        if not _ensure_panel(context):
+            log.error("筛选范围：仓库页筛选面板打不开，本轮不读任何芯片")
+            return False
+        if not _reset_panel(context):
+            return False
+        if wanted["quality"]:
+            point = QUALITY_POINTS.get(wanted["quality"])
+            if not point:
+                log.error("筛选范围：未知的芯片品质 %s（界面只有 R1-R5）", wanted["quality"])
+                return False
+            if not _click_point(context, point, "筛选芯片品质 %s" % wanted["quality"]):
+                return False
+        if wanted["skill"]:
+            if not _find_and_click_panel_text(context, wanted["skill"]):
+                log.error("筛选范围：筛选面板未找到主技能「%s」，本轮不读任何芯片", wanted["skill"])
+                return False
+        if wanted["level"]:
+            label = SCOPE_LEVEL_PREFIX + wanted["level"]
+            if not _find_and_click_panel_text(context, label):
+                log.error("筛选范围：筛选面板未找到「%s」，本轮不读任何芯片", label)
+                return False
+        if not _confirm_panel(context):
+            return False
+        if not self._filter_button_active(context):
+            log.error("筛选范围：已点确定，仓库页按钮没变成「筛选中」，筛选可能没生效，本轮不读任何芯片")
+            return False
+        return True
 
     def _is_chip_page(self, context, image):
         # The item page also contains both "筛选" and the inactive "芯片" tab.
@@ -728,22 +905,43 @@ class ChipFilterFlow(CustomAction):
                 return level
         return None
 
+    def _read_skill_name_at(self, context, image, y):
+        """在给定行（图像像素 y，非参考坐标）窄带补读一个技能名（宽 ROI 漏行时用）。"""
+        _, image_height = image_size(image)
+        ref_y = round(y * REFERENCE_SIZE[1] / image_height)
+        for height in (56, 72):
+            detail = self._ocr_detail(
+                context, image, "ChipSkillName", [780, ref_y - height // 2, 250, height]
+            )
+            for item in (getattr(detail, "all_results", None) or []):
+                if self._result_height(item) < 20:
+                    continue
+                choice = canonical_skill_name(normalize_ocr(getattr(item, "text", "")))
+                if choice:
+                    return choice
+        return None
+
     def _read_detail(self, context):
         readings = []
+        last_names, last_levels, last_raw = [], [], []
         for _ in range(7):
             image = self._shot(context)
+            # 不传 expected：让 OCR 先出原始文本，再在本地归一到技能名。
+            # 传 expected 会让「瞄淮」这类近似读法被上游直接过滤掉，少一行就整张失败。
             name_detail = self._ocr_detail(
-                context, image, "ChipSkillName", self.detail_names_roi, ALL_SKILLS
+                context, image, "ChipSkillName", self.detail_names_roi
             )
             level_detail = self._ocr_detail(
                 context, image, "ChipSkillLevel", self.detail_levels_roi
             )
             names = []
+            raw_name_texts = []
             for item in (getattr(name_detail, "all_results", None) or []):
                 if self._result_height(item) < 20:
                     continue
                 text = normalize_ocr(getattr(item, "text", ""))
-                choice = next((value for value in ALL_SKILLS if value in text), None)
+                raw_name_texts.append((self._result_y(item), text))
+                choice = canonical_skill_name(text)
                 if choice:
                     names.append((self._result_y(item), choice))
             level_clusters = []
@@ -768,8 +966,19 @@ class ChipFilterFlow(CustomAction):
             names.sort()
             levels.sort()
             rows = []
-            if len(names) == 4 and len(levels) == 4:
-                rows = [(names[index][1], levels[index][1]) for index in range(4)]
+            if len(levels) == 4:
+                # 以「等级」4 行为锚点配技能名：宽 ROI 偶尔漏掉一行（例：瞄准），
+                # 漏了就按该行窄带补读一次，避免整张芯片因缺一行被判读取失败。
+                rows = []
+                for y_level, level in levels:
+                    name = next(
+                        (value for y_name, value in names if abs(y_name - y_level) <= 18), None
+                    )
+                    if name is None:
+                        name = self._read_skill_name_at(context, image, y_level)
+                    rows.append((name, level))
+                if any(name is None for name, _ in rows):
+                    rows = []
             detail = validate_chip_detail(rows)
             if detail:
                 _, image_height = image_size(image)
@@ -786,8 +995,15 @@ class ChipFilterFlow(CustomAction):
                     return detail
             else:
                 readings.clear()
+            last_names, last_levels = names, levels
+            last_raw = raw_name_texts
             self._sleep(context, 0.14)
         # A lone/alternating OCR result is unsafe: it must never drive an unlock.
+        log.warning(
+            "详情读取未通过稳定校验：尝试 7 次，最后一次 names=%s levels=%s 原始=%s",
+            [name_ for _, name_ in last_names], [level_ for _, level_ in last_levels],
+            last_raw,
+        )
         return None
 
     def _save_results(self, results, capacity, summary):
@@ -809,15 +1025,26 @@ class ChipFilterFlow(CustomAction):
             encoding="utf-8",
         )
 
-    def _process_slot(self, context, slot, plan, results, summary, dry_run=False):
+    def _process_slot(self, context, slot, plan, results, summary, dry_run=False, presence=False):
         started = time.perf_counter()
         summary["attempted"] += 1
         self._click(context, slot["point"], "第%d个芯片栏位" % slot["index"])
         self._sleep(context, 0.32)
         if not self._is_detail_open(context, self._shot(context)):
+            if presence:
+                # 设了筛选范围时列表长度未知，空格位就是「筛选结果已经读完」的正常信号；
+                # 连点两次都打不开才认到底，避免一次误点少读半排。
+                log.info("芯片%d未打开详情，重试一次确认是否已读完", slot["index"])
+                self._sleep(context, 0.5)
+                self._click(context, slot["point"], "第%d个芯片栏位（复核）" % slot["index"])
+                self._sleep(context, 0.4)
+                if not self._is_detail_open(context, self._shot(context)):
+                    summary["attempted"] -= 1
+                    log.info("芯片%d连续两次未打开详情，按「筛选结果已读完」结束本组", slot["index"])
+                    return "empty"
             log.warning("芯片%d未打开详情，停止本次栏位处理", slot["index"])
             summary["failed"] += 1
-            return
+            return "failed"
 
         self._sleep(context, 0.25)
 
@@ -827,7 +1054,7 @@ class ChipFilterFlow(CustomAction):
             summary["failed"] += 1
             self._click(context, DETAIL_CLOSE_BLANK, "详情外空白处")
             self._sleep(context, 0.22)
-            return
+            return "failed"
 
         desired_locked = evaluate_chip(detail, plan)["desired_locked"]
         lock_toggle_point = detail["_lock_toggle_point"]
@@ -837,7 +1064,7 @@ class ChipFilterFlow(CustomAction):
             summary["lock_state_failed"] += 1
             self._click(context, DETAIL_CLOSE_BLANK, "详情外空白处")
             self._sleep(context, 0.25)
-            return
+            return "failed"
 
         # Unlocking is destructive to the user's protection state. Require a
         # second independent stable read and the same negative decision.
@@ -866,7 +1093,7 @@ class ChipFilterFlow(CustomAction):
                 })
                 results.append(detail)
                 summary["read"] += 1
-                return
+                return "ok"
 
         detail.pop("_lock_toggle_point", None)
         changed = locked_before != desired_locked
@@ -915,6 +1142,7 @@ class ChipFilterFlow(CustomAction):
             "仅预览" if changed and dry_run else "已切换" if changed and verified else "无需变更" if not changed else "复核失败",
             detail["elapsed_ms"],
         )
+        return "ok"
 
     @staticmethod
     def _remainder_slots(capacity, rows=SCROLLED_CHIP_ROWS):
@@ -1019,22 +1247,29 @@ class ChipFilterFlow(CustomAction):
     def run(self, context, argv) -> bool:
         try:
             options = self._saved_task_options()
+            scope = options.get("scope") or {}
             log.info(
-                "芯片筛选-仓库勾选状态：清理四星及以下=%s，自定义锁定/解锁=%s",
+                "芯片整理勾选状态：清理四星及以下=%s，自定义锁定/解锁=%s，筛选范围=%s",
                 options["cleanup"], options["filter"],
+                "不设（读全部）" if not scope_is_active(scope) else
+                "品质=%s 主技能=%s 等级=%s" % (
+                    "、".join(scope.get("qualities") or []) or "全部",
+                    "、".join(scope.get("skills") or []) or "全部",
+                    "、".join(scope.get("levels") or []) or "全部",
+                ),
             )
             if not options["cleanup"] and not options["filter"]:
-                log.info("两个子任务均未勾选，芯片筛选-仓库直接完成")
+                log.info("两个子任务均未勾选，芯片整理直接完成")
                 return True
             if options["cleanup"] and not self._run_cleanup(context):
                 return False
             if options["filter"] and not self._run_lock_filter(context):
                 return False
-            log.info("芯片筛选-仓库所有已勾选子任务均已完成")
+            log.info("芯片整理所有已勾选子任务均已完成")
             return True
         except ActionStopped:
-            log.info("检测到用户停止任务，芯片筛选立即停止且不再点击")
+            log.info("检测到用户停止任务，芯片整理立即停止且不再点击")
             return True
         except Exception as exc:
-            log.exception("芯片筛选-仓库失败：%s", exc)
+            log.exception("芯片整理失败：%s", exc)
             return False

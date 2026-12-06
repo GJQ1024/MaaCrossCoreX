@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import time
 
 from maa.custom_action import CustomAction
@@ -39,9 +40,13 @@ _SESSION = {}
 
 # 单场挑战从判定 challenge 起，到结算完成的最长等待（秒）
 BATTLE_SETTLE_TIMEOUT_SEC = 180
-# 战斗超时看门狗：从「战斗 HUD 首次出现」起算，60 秒仍未进结算就撤退。
+# 战斗超时看门狗：从「战斗 HUD 首次出现」起算，超时仍未进结算就撤退。
 # 游戏侧 bug：超过回合上限会一直卡住不出结算，必须有 agent 侧兜底。
-BATTLE_WATCHDOG_SEC = 60
+# 2026-11-26 实机（P-218）：60s 会在结算页出现前抢跑——17:18:28.9 触发撤退，
+# 17:18:32.2 才是「战斗胜利」结算页（晚 3.4s），撤退链于是在胜利页上找暂停菜单。
+# 实机一场 60–90s，故放宽到 120s；仍可用 ARENA_BATTLE_WATCHDOG_SEC 覆盖（只接受正数）。
+BATTLE_WATCHDOG_SEC = 120
+WATCHDOG_ENV = "ARENA_BATTLE_WATCHDOG_SEC"
 # HUD 迟迟不出现时的兜底起算：挑战点击后给加载/演出的宽限时间（秒）
 HUD_APPEAR_GRACE_SEC = 75
 # 单轮最多主动撤退次数；超过则按 finish 收尾，避免「打不动→撤退→刷新→再打」死循环
@@ -239,15 +244,35 @@ def _retreat_abort(context, reason):
     return True
 
 
+def _watchdog_sec():
+    """看门狗秒数：默认 BATTLE_WATCHDOG_SEC，允许 ARENA_BATTLE_WATCHDOG_SEC 覆盖。
+
+    非法值（空/非数字/<=0）一律回落到默认值——看门狗是「战斗卡死」的唯一兜底，
+    不允许被配置关掉。
+    """
+    raw = (os.environ.get(WATCHDOG_ENV) or "").strip()
+    if not raw:
+        return BATTLE_WATCHDOG_SEC
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        log.warning("看门狗秒数环境变量非法（%s=%r），回落默认 %ss", WATCHDOG_ENV, raw, BATTLE_WATCHDOG_SEC)
+        return BATTLE_WATCHDOG_SEC
+    if value <= 0:
+        log.warning("看门狗秒数必须为正（%s=%r），回落默认 %ss", WATCHDOG_ENV, raw, BATTLE_WATCHDOG_SEC)
+        return BATTLE_WATCHDOG_SEC
+    return value
+
+
 def _watchdog_deadline():
-    """战斗看门狗截止时刻：HUD 首现 + 60s；HUD 不出现时按点击后宽限兜底。"""
+    """战斗看门狗截止时刻：HUD 首现 + _watchdog_sec()；HUD 不出现时按点击后宽限兜底。"""
     ts = hud_first_seen()
     if ts is not None:
         _SESSION["hud_first_seen"] = ts
     base = _SESSION.get("hud_first_seen")
     if base is None:
         base = (_SESSION.get("battle_click_at") or time.monotonic()) + HUD_APPEAR_GRACE_SEC
-    deadline = base + BATTLE_WATCHDOG_SEC
+    deadline = base + _watchdog_sec()
     hard = _SESSION.get("battle_deadline")
     if hard is not None:
         deadline = min(deadline, hard)
@@ -266,6 +291,42 @@ def _exit_dialog_visible(context, image):
         context, image, "ArenaExitDialogOCR", ROI_EXIT_DIALOG_1280,
         ["是否退出", "不扣除", "退出战斗"], 0.2,
     ) is not None
+
+
+def _settlement_page_kind(context, image, engine, allow_reward_fallback=False):
+    """当前帧是否已是结算页：返回 victory/defeat/reward，非结算页返回 None。
+
+    判据与 Pipeline 侧 page:victory / page:defeat / page:reward 完全一致
+    （也就是 page:battle_complete 里 pending_result 的来源），不另造一套识别。
+    """
+    if image is None:
+        return None
+    try:
+        if engine._is_victory_page(context, image):
+            return "victory"
+        if engine._is_defeat_page(context, image):
+            return "defeat"
+        if engine._is_reward_page(context, image, allow_color_fallback=allow_reward_fallback):
+            return "reward"
+    except Exception:
+        log.warning("撤退：结算页判定异常，按非结算页处理", exc_info=True)
+    return None
+
+
+_PAGE_CN = {"victory": "胜利", "defeat": "失败", "reward": "奖励"}
+
+
+def _leave_retreat_for_settlement(context, kind, where):
+    """已在结算页：解除看门狗、把出口交回 Pipeline 的结算链（不点暂停、不重启）。"""
+    log.warning(
+        "撤退跳过：%s已是「%s」结算页（看门狗在结算出现前触发，交给结算链处理，不点暂停）",
+        where, _PAGE_CN.get(kind, kind),
+    )
+    _SESSION["watchdog_armed"] = False
+    _SESSION["battle_deadline"] = None
+    _SESSION["decision"] = "evaluate"
+    _SESSION["retreat_diag"] = ["%s帧已是%s结算页，未执行撤退" % (where, _PAGE_CN.get(kind, kind))]
+    return True
 
 
 def _retreat_battle(context, engine):
@@ -288,6 +349,14 @@ def _retreat_battle(context, engine):
         _SESSION["battle_deadline"] = None
         _SESSION["decision"] = "evaluate"
         return True
+    # 2026-11-26 实机（P-218）：看门狗比结算页早 3.4s 触发，撤退链在「战斗胜利」页上
+    # 找暂停菜单必然失败，最后 abort 重启游戏并把任务判失败。入口先判结算页：
+    # 已经在结算页就什么都不做，让 Pipeline 走 结算胜利/奖励。
+    settled_kind = _settlement_page_kind(
+        context, image, engine, _SESSION.get("victory_seen", False)
+    )
+    if settled_kind:
+        return _leave_retreat_for_settlement(context, settled_kind, "入口")
     sim_before = engine._counter_current(
         context, image, "ArenaReadChallenges", ROI_SIM, 10
     )
@@ -314,7 +383,20 @@ def _retreat_battle(context, engine):
             break
         log.warning("撤退：暂停菜单未确认（画面仍在变化），重试第 %d 次", attempt + 2)
     if not opened:
-        return _retreat_abort(context, "两次点暂停均未出现暂停菜单（不盲点）")
+        # 2026-11-26 实机（P-218）：点暂停到 abort 之间有 3s+ 的等待，页面可能刚好翻到
+        # 结算页。进 abort（会重启游戏）之前再抓一帧重判，避免把「已打赢」判成失败。
+        recheck = engine._shot(context)
+        late_kind = _settlement_page_kind(
+            context, recheck, engine, _SESSION.get("victory_seen", False)
+        )
+        if late_kind:
+            return _leave_retreat_for_settlement(context, late_kind, "撤退途中复核")
+        reason = (
+            "两次点暂停均未出现暂停菜单（不盲点；撤退前已复核当前帧非结算页："
+            "victory/defeat/reward 均未命中）"
+        )
+        _SESSION["retreat_diag"] = [reason]
+        return _retreat_abort(context, reason)
 
     # 2) 退出战斗（必须确认弹窗出现后才允许点确定）
     dialog = False
@@ -598,7 +680,7 @@ class ArenaPipelineAction(CustomAction):
             if operation == "retreat_battle":
                 log.info(
                     "战斗超过 %.0f 秒未结算，执行第 %s/%d 次主动撤退",
-                    BATTLE_WATCHDOG_SEC,
+                    _watchdog_sec(),
                     _SESSION.get("retreats", 0), MAX_RETREATS_PER_ROUND,
                 )
                 if not _retreat_battle(context, engine):
@@ -798,7 +880,7 @@ class ArenaPipelineRecognition(CustomRecognition):
                 log.warning(
                     "战斗超时看门狗触发：HUD 首现（%s）后超过 %.0f 秒仍未结算，"
                     "第 %d/%d 次主动撤退",
-                    _SESSION.get("hud_first_seen"), BATTLE_WATCHDOG_SEC,
+                    _SESSION.get("hud_first_seen"), _watchdog_sec(),
                     retreats + 1, MAX_RETREATS_PER_ROUND,
                 )
                 return _hit({"timeout": True, "retreat": retreats + 1})

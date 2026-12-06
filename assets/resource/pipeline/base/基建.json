@@ -138,37 +138,6 @@
             }
         }
     },
-    "基地_交付": {
-        "recognition": {
-            "type": "OCR",
-            "param": {
-                "roi": [
-                    1020,
-                    619,
-                    167,
-                    93
-                ],
-                "expected": [
-                    "基地"
-                ]
-            }
-        },
-        "action": {
-            "type": "Click"
-        },
-        "post_delay": 2000,
-        "next": [
-            "基建_收取资源_不换班",
-            "基建_交付默认确认",
-            "基地_交付"
-        ],
-        "$__mpe_code": {
-            "position": {
-                "x": 8972,
-                "y": 1121
-            }
-        }
-    },
     "基建": {
         "doc": "只做收资源与换班。订单相关（加好友/交付/订单库/拉黑）已拆到独立「订单」任务，本任务不再进入订单链。",
         "next": [
@@ -219,77 +188,6 @@
         "next": [],
         "on_error": [],
         "next_doc": "2026-11-04 收尾链不可再当成功出口：task_fail 在动作内跑完基建_错误收尾（返回主页）后返回 False；next/on_error 留空，避免收尾识别把 error_handling 清零"
-    },
-    "基建_交付": {
-        "next": [
-            "基地_交付",
-            "基建_交付默认确认",
-            "[JumpBack]子任务_进入首页"
-        ],
-        "$__mpe_code": {
-            "position": {
-                "x": 8652,
-                "y": 1353
-            }
-        }
-    },
-    "基建_交付默认确认": {
-        "recognition": {
-            "type": "TemplateMatch",
-            "param": {
-                "roi": [
-                    980,
-                    225,
-                    263,
-                    235
-                ],
-                "template": "Infrastructures/Infr_Deal.png"
-            }
-        },
-        "action": {
-            "type": "Click"
-        },
-        "post_delay": 2000,
-        "next": [
-            "基建_行星指挥部_返回",
-            "基建_交付默认确认"
-        ],
-        "$__mpe_code": {
-            "position": {
-                "x": 9622,
-                "y": 830
-            }
-        }
-    },
-    "基建_交易": {
-        "enabled": true,
-        "recognition": {
-            "type": "TemplateMatch",
-            "param": {
-                "roi": [
-                    980,
-                    225,
-                    263,
-                    235
-                ],
-                "template": "Infrastructures/Infr_Deal.png"
-            }
-        },
-        "action": {
-            "type": "Click"
-        },
-        "post_delay": 2000,
-        "next": [
-            "基建_制作素材",
-            "基建_自己交付",
-            "基建_交易"
-        ],
-        "$__mpe_code": {
-            "position": {
-                "x": 9692,
-                "y": 1254
-            }
-        }
     },
     "基建_他人交付": {
         "post_wait_freezes": {
@@ -348,279 +246,6 @@
             "position": {
                 "x": 332,
                 "y": 22
-            }
-        }
-    },
-    "基建_制作素材": {
-        "recognition": {
-            "type": "OCR",
-            "param": {
-                "roi": [
-                    42,
-                    99,
-                    108,
-                    34
-                ],
-                "expected": [
-                    "制作素材"
-                ]
-            }
-        },
-        "action": {
-            "type": "Click",
-            "param": {
-                "target_offset": [
-                    11,
-                    259,
-                    0,
-                    0
-                ]
-            }
-        },
-        "post_delay": 1000,
-        "next": [
-            "基建_制作素材",
-            "基建_制作素材_材料不足",
-            "基建_制作素材_材料充足"
-        ],
-        "$__mpe_code": {
-            "position": {
-                "x": 9942,
-                "y": 660
-            }
-        }
-    },
-    "基建_制作素材_合成_返回": {
-        "recognition": {
-            "type": "TemplateMatch",
-            "param": {
-                "roi": [
-                    274,
-                    97,
-                    88,
-                    27
-                ],
-                "template": [
-                    "合成菜单.png"
-                ]
-            }
-        },
-        "action": {
-            "type": "Click",
-            "param": {
-                "target_offset": [
-                    -230,
-                    -68,
-                    0,
-                    0
-                ]
-            }
-        },
-        "post_delay": 1000,
-        "next": [
-            "[JumpBack]子任务_获得物品",
-            "基建_制作素材_返回",
-            "基建_换取页面",
-            "基建_制作素材_合成_返回"
-        ],
-        "$__mpe_code": {
-            "position": {
-                "x": 11542,
-                "y": 306
-            }
-        }
-    },
-    "基建_制作素材_材料不足": {
-        "recognition": {
-            "type": "ColorMatch",
-            "param": {
-                "roi": [
-                    441,
-                    264,
-                    38,
-                    20
-                ],
-                "lower": [
-                    120,
-                    35,
-                    30
-                ],
-                "upper": [
-                    255,
-                    130,
-                    125
-                ],
-                "count": 12
-            }
-        },
-        "post_delay": 1000,
-        "next": [
-            "基建_制作素材_返回"
-        ],
-        "$__mpe_code": {
-            "position": {
-                "x": 10582,
-                "y": 716
-            }
-        }
-    },
-    "基建_制作素材_材料充足": {
-        "recognition": {
-            "type": "ColorMatch",
-            "param": {
-                "roi": [
-                    441,
-                    264,
-                    38,
-                    20
-                ],
-                "lower": [
-                    150,
-                    150,
-                    150
-                ],
-                "upper": [
-                    255,
-                    255,
-                    255
-                ],
-                "count": 30
-            }
-        },
-        "action": {
-            "type": "Click",
-            "param": {
-                "target_offset": [
-                    -189,
-                    5,
-                    0,
-                    0
-                ]
-            }
-        },
-        "post_delay": 2000,
-        "next": [
-            "基建_制作素材_材料充足_合成",
-            "基建_制作素材_材料充足"
-        ],
-        "$__mpe_code": {
-            "position": {
-                "x": 10262,
-                "y": 289
-            }
-        }
-    },
-    "基建_制作素材_材料充足_合成": {
-        "recognition": {
-            "type": "OCR",
-            "param": {
-                "roi": [
-                    901,
-                    95,
-                    106,
-                    33
-                ],
-                "expected": [
-                    "合成份数"
-                ]
-            }
-        },
-        "action": {
-            "type": "Click",
-            "param": {
-                "target_offset": [
-                    258,
-                    247,
-                    0,
-                    0
-                ]
-            }
-        },
-        "post_delay": 1000,
-        "next": [
-            "基建_制作素材_材料充足_确定"
-        ],
-        "$__mpe_code": {
-            "position": {
-                "x": 10582,
-                "y": 305
-            }
-        }
-    },
-    "基建_制作素材_材料充足_确定": {
-        "recognition": {
-            "type": "OCR",
-            "param": {
-                "roi": [
-                    896,
-                    94,
-                    111,
-                    35
-                ],
-                "expected": [
-                    "合成份数"
-                ]
-            }
-        },
-        "action": {
-            "type": "Click",
-            "param": {
-                "target_offset": [
-                    124,
-                    509,
-                    0,
-                    0
-                ]
-            }
-        },
-        "post_delay": 1000,
-        "next": [
-            "[JumpBack]子任务_获得物品",
-            "基建_制作素材_合成_返回"
-        ],
-        "$__mpe_code": {
-            "position": {
-                "x": 11222,
-                "y": 279
-            }
-        }
-    },
-    "基建_制作素材_返回": {
-        "recognition": {
-            "type": "TemplateMatch",
-            "param": {
-                "roi": [
-                    1,
-                    458,
-                    235,
-                    104
-                ],
-                "template": [
-                    "Infrastructures/Infr_JDSC.png",
-                    "Infrastructures/Infr_JDSC_active.png"
-                ]
-            }
-        },
-        "action": {
-            "type": "Click",
-            "param": {
-                "target_offset": [
-                    43,
-                    -429,
-                    0,
-                    0
-                ]
-            }
-        },
-        "post_delay": 1000,
-        "next": [
-            "基建_换取页面",
-            "基建_制作素材_返回"
-        ],
-        "$__mpe_code": {
-            "position": {
-                "x": 11862,
-                "y": 660
             }
         }
     },
@@ -787,32 +412,6 @@
             "position": {
                 "x": 13371,
                 "y": 2207
-            }
-        }
-    },
-    "基建_换取页面": {
-        "recognition": {
-            "type": "OCR",
-            "param": {
-                "roi": [
-                    44,
-                    44,
-                    100,
-                    100
-                ],
-                "expected": [
-                    "制作素材"
-                ]
-            }
-        },
-        "post_delay": 1000,
-        "next": [
-            "基建_自己交付"
-        ],
-        "$__mpe_code": {
-            "position": {
-                "x": 12184,
-                "y": 477
             }
         }
     },
@@ -1613,116 +1212,13 @@
             }
         }
     },
-    "基建_收取资源_不换班": {
-        "recognition": {
-            "type": "TemplateMatch",
-            "param": {
-                "template": [
-                    "Infrastructures/Infr_Recourse.png",
-                    "Infrastructures/Infr_Recourse2.png",
-                    "Infrastructures/Infr_Recourse3.png"
-                ]
-            }
-        },
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "verified_click",
-                "custom_action_param": {
-                    "target_offset": [
-                        30,
-                        32
-                    ],
-                    "verify_roi_offset": [
-                        -6,
-                        -8,
-                        72,
-                        60
-                    ],
-                    "change_threshold": 10.0,
-                    "retries": 2,
-                    "delay": 1.2,
-                    "on_fail": [
-                        "基建_交付默认确认"
-                    ],
-                    "reason": "基建_收取资源_不换班"
-                }
-            }
-        },
-        "max_hit": 4,
-        "post_delay": 600,
-        "next": [
-            "[JumpBack]子任务_获得物品",
-            "基建_收取资源_不换班",
-            "基建_交付默认确认"
-        ],
-        "next_doc": "2026-11-18 P-112：与 基建_收取资源 同修法（全屏三色模板 + 识别框偏移落点 + 相对复核 + 重试）。max_hit=4 封顶自转；复核耗尽改道 基建_交付默认确认 并记 diag。",
-        "$__mpe_code": {
-            "position": {
-                "x": 9292,
-                "y": 1250
-            }
-        }
-    },
     "基建_星币_可交付": {
         "enabled": true,
         "recognition": {
-            "type": "And",
+            "type": "Custom",
             "param": {
-                "all_of": [
-                    {
-                        "recognition": {
-                            "param": {
-                                "roi": [
-                                    272,
-                                    89,
-                                    909,
-                                    603
-                                ],
-                                "template": [
-                                    "Infrastructures/星币.png"
-                                ],
-                                "threshold": 0.85
-                            },
-                            "type": "TemplateMatch"
-                        },
-                        "sub_name": "icon"
-                    },
-                    {
-                        "recognition": {
-                            "param": {
-                                "roi": "icon",
-                                "roi_offset": [
-                                    -130,
-                                    -60,
-                                    150,
-                                    70
-                                ],
-                                "template": "Infrastructures/稀有星币.png",
-                                "threshold": 0.5
-                            },
-                            "type": "TemplateMatch"
-                        },
-                        "sub_name": "rare_order"
-                    },
-                    {
-                        "recognition": {
-                            "param": {
-                                "roi": "rare_order",
-                                "roi_offset": [
-                                    -10,
-                                    190,
-                                    20,
-                                    -30
-                                ],
-                                "template": "Infrastructures/可交付订单.png",
-                                "threshold": 0.9
-                            },
-                            "type": "TemplateMatch"
-                        }
-                    }
-                ],
-                "box_index": 2
+                "custom_recognition": "infra_rare_coin_order",
+                "roi": [272, 89, 909, 603]
             }
         },
         "action": {
@@ -1750,6 +1246,7 @@
         }
     },
     "基建_星币_普通_可交付": {
+        "enabled": false,
         "recognition": {
             "type": "Custom",
             "param": {
@@ -1790,65 +1287,12 @@
     "基建_构建票10_可交付": {
         "enabled": false,
         "recognition": {
-            "type": "And",
+            "type": "Custom",
             "param": {
-                "all_of": [
-                    {
-                        "recognition": {
-                            "param": {
-                                "roi": [
-                                    272,
-                                    89,
-                                    909,
-                                    603
-                                ],
-                                "template": [
-                                    "Infrastructures/构建票.png",
-                                    "Infrastructures/构建票金色.png"
-                                ],
-                                "threshold": 0.9
-                            },
-                            "type": "TemplateMatch"
-                        },
-                        "sub_name": "icon"
-                    },
-                    {
-                        "recognition": {
-                            "param": {
-                                "expected": [
-                                    "^[xX×]?[ ]*10$"
-                                ],
-                                "only_rec": true,
-                                "roi": "icon",
-                                "roi_offset": [
-                                    -117,
-                                    133,
-                                    119,
-                                    -29
-                                ]
-                            },
-                            "type": "OCR"
-                        },
-                        "sub_name": "target_amount"
-                    },
-                    {
-                        "recognition": {
-                            "param": {
-                                "roi": "target_amount",
-                                "roi_offset": [
-                                    -13,
-                                    35,
-                                    31,
-                                    59
-                                ],
-                                "template": "Infrastructures/可交付订单.png",
-                                "threshold": 0.9
-                            },
-                            "type": "TemplateMatch"
-                        }
-                    }
-                ],
-                "box_index": 2
+                "custom_recognition": "infra_build_ticket",
+                "custom_recognition_param": {
+                    "amount": 10
+                }
             }
         },
         "action": {
@@ -1877,65 +1321,12 @@
     "基建_构建票16_可交付": {
         "enabled": false,
         "recognition": {
-            "type": "And",
+            "type": "Custom",
             "param": {
-                "all_of": [
-                    {
-                        "recognition": {
-                            "param": {
-                                "roi": [
-                                    272,
-                                    89,
-                                    909,
-                                    603
-                                ],
-                                "template": [
-                                    "Infrastructures/构建票.png",
-                                    "Infrastructures/构建票金色.png"
-                                ],
-                                "threshold": 0.9
-                            },
-                            "type": "TemplateMatch"
-                        },
-                        "sub_name": "icon"
-                    },
-                    {
-                        "recognition": {
-                            "param": {
-                                "expected": [
-                                    "^[xX×]?[ ]*16$"
-                                ],
-                                "only_rec": true,
-                                "roi": "icon",
-                                "roi_offset": [
-                                    -117,
-                                    133,
-                                    119,
-                                    -29
-                                ]
-                            },
-                            "type": "OCR"
-                        },
-                        "sub_name": "target_amount"
-                    },
-                    {
-                        "recognition": {
-                            "param": {
-                                "roi": "target_amount",
-                                "roi_offset": [
-                                    -13,
-                                    35,
-                                    31,
-                                    59
-                                ],
-                                "template": "Infrastructures/可交付订单.png",
-                                "threshold": 0.9
-                            },
-                            "type": "TemplateMatch"
-                        }
-                    }
-                ],
-                "box_index": 2
+                "custom_recognition": "infra_build_ticket",
+                "custom_recognition_param": {
+                    "amount": 16
+                }
             }
         },
         "action": {
@@ -1964,65 +1355,12 @@
     "基建_构建票18_可交付": {
         "enabled": false,
         "recognition": {
-            "type": "And",
+            "type": "Custom",
             "param": {
-                "all_of": [
-                    {
-                        "recognition": {
-                            "param": {
-                                "roi": [
-                                    272,
-                                    89,
-                                    909,
-                                    603
-                                ],
-                                "template": [
-                                    "Infrastructures/构建票.png",
-                                    "Infrastructures/构建票金色.png"
-                                ],
-                                "threshold": 0.9
-                            },
-                            "type": "TemplateMatch"
-                        },
-                        "sub_name": "icon"
-                    },
-                    {
-                        "recognition": {
-                            "param": {
-                                "expected": [
-                                    "^[xX×]?[ ]*18$"
-                                ],
-                                "only_rec": true,
-                                "roi": "icon",
-                                "roi_offset": [
-                                    -117,
-                                    133,
-                                    119,
-                                    -29
-                                ]
-                            },
-                            "type": "OCR"
-                        },
-                        "sub_name": "target_amount"
-                    },
-                    {
-                        "recognition": {
-                            "param": {
-                                "roi": "target_amount",
-                                "roi_offset": [
-                                    -13,
-                                    35,
-                                    31,
-                                    59
-                                ],
-                                "template": "Infrastructures/可交付订单.png",
-                                "threshold": 0.9
-                            },
-                            "type": "TemplateMatch"
-                        }
-                    }
-                ],
-                "box_index": 2
+                "custom_recognition": "infra_build_ticket",
+                "custom_recognition_param": {
+                    "amount": 18
+                }
             }
         },
         "action": {
@@ -2051,65 +1389,12 @@
     "基建_构建票6_可交付": {
         "enabled": false,
         "recognition": {
-            "type": "And",
+            "type": "Custom",
             "param": {
-                "all_of": [
-                    {
-                        "recognition": {
-                            "param": {
-                                "roi": [
-                                    272,
-                                    89,
-                                    909,
-                                    603
-                                ],
-                                "template": [
-                                    "Infrastructures/构建票.png",
-                                    "Infrastructures/构建票金色.png"
-                                ],
-                                "threshold": 0.9
-                            },
-                            "type": "TemplateMatch"
-                        },
-                        "sub_name": "icon"
-                    },
-                    {
-                        "recognition": {
-                            "param": {
-                                "expected": [
-                                    "^[xX×]?[ ]*6$"
-                                ],
-                                "only_rec": true,
-                                "roi": "icon",
-                                "roi_offset": [
-                                    -117,
-                                    133,
-                                    119,
-                                    -29
-                                ]
-                            },
-                            "type": "OCR"
-                        },
-                        "sub_name": "target_amount"
-                    },
-                    {
-                        "recognition": {
-                            "param": {
-                                "roi": "target_amount",
-                                "roi_offset": [
-                                    -13,
-                                    35,
-                                    31,
-                                    59
-                                ],
-                                "template": "Infrastructures/可交付订单.png",
-                                "threshold": 0.9
-                            },
-                            "type": "TemplateMatch"
-                        }
-                    }
-                ],
-                "box_index": 2
+                "custom_recognition": "infra_build_ticket",
+                "custom_recognition_param": {
+                    "amount": 6
+                }
             }
         },
         "action": {
@@ -2138,65 +1423,12 @@
     "基建_构建票8_可交付": {
         "enabled": false,
         "recognition": {
-            "type": "And",
+            "type": "Custom",
             "param": {
-                "all_of": [
-                    {
-                        "recognition": {
-                            "param": {
-                                "roi": [
-                                    272,
-                                    89,
-                                    909,
-                                    603
-                                ],
-                                "template": [
-                                    "Infrastructures/构建票.png",
-                                    "Infrastructures/构建票金色.png"
-                                ],
-                                "threshold": 0.9
-                            },
-                            "type": "TemplateMatch"
-                        },
-                        "sub_name": "icon"
-                    },
-                    {
-                        "recognition": {
-                            "param": {
-                                "expected": [
-                                    "^[xX×]?[ ]*8$"
-                                ],
-                                "only_rec": true,
-                                "roi": "icon",
-                                "roi_offset": [
-                                    -117,
-                                    133,
-                                    119,
-                                    -29
-                                ]
-                            },
-                            "type": "OCR"
-                        },
-                        "sub_name": "target_amount"
-                    },
-                    {
-                        "recognition": {
-                            "param": {
-                                "roi": "target_amount",
-                                "roi_offset": [
-                                    -13,
-                                    35,
-                                    31,
-                                    59
-                                ],
-                                "template": "Infrastructures/可交付订单.png",
-                                "threshold": 0.9
-                            },
-                            "type": "TemplateMatch"
-                        }
-                    }
-                ],
-                "box_index": 2
+                "custom_recognition": "infra_build_ticket",
+                "custom_recognition_param": {
+                    "amount": 8
+                }
             }
         },
         "action": {
@@ -2551,44 +1783,6 @@
             "position": {
                 "x": 12,
                 "y": 22
-            }
-        }
-    },
-    "基建_行星指挥部_返回": {
-        "recognition": {
-            "type": "OCR",
-            "param": {
-                "roi": [
-                    137,
-                    105,
-                    143,
-                    35
-                ],
-                "expected": [
-                    "行星指挥部"
-                ]
-            }
-        },
-        "action": {
-            "type": "Click",
-            "param": {
-                "target_offset": [
-                    -85,
-                    -81,
-                    0,
-                    0
-                ]
-            }
-        },
-        "post_delay": 1000,
-        "next": [
-            "基建_交付默认确认",
-            "基建_行星指挥部_返回"
-        ],
-        "$__mpe_code": {
-            "position": {
-                "x": 9292,
-                "y": 843
             }
         }
     },

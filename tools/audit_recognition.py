@@ -17,7 +17,11 @@ import sys
 from collections import defaultdict
 
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(APP_DIR, "scripts"))
+import device_judge  # noqa: E402  渲染面判据唯一源（与 pretask / capture / 壳同口径）
+
 RESOURCE_DIR = os.path.join(APP_DIR, "assets", "resource")
+BASELINE_W, BASELINE_H = device_judge.BASELINE_W, device_judge.BASELINE_H
 IMAGE_DIR = os.path.join(RESOURCE_DIR, "image")
 PIPELINE_DIRS = [
     os.path.join(RESOURCE_DIR, "pipeline"),
@@ -267,7 +271,11 @@ def static_report(rows, outdir):
 
 
 def collect_frames(frame_dirs, limit_per_dir=0, sample_every=1):
-    """只收集 1280x720 帧路径，逐帧惰性解码，避免整库读入内存。
+    """收集「归一后是 1280x720 基准画布」的帧路径，逐帧惰性解码，避免整库读入内存。
+
+    2026-11-24：不再静默丢弃非 1280x720 的帧——16:9 家族（1920x1080/1600x900/…）
+    全部收下，交给 read_frame 统一缩到基准画布再匹配；只有归一后不是 1280x720 的
+    帧（非 16:9）才跳过，并且打显式警告（原来是一句 continue，没人看得见）。
 
     sample_every>1 时按目录抽样（保留首尾帧），用于给全量模板回归提速；
     抽样只会漏掉“更好的正例帧”，使余量估计偏保守，不会把 P0 误判成 OK。
@@ -276,6 +284,7 @@ def collect_frames(frame_dirs, limit_per_dir=0, sample_every=1):
     import numpy as np
 
     frames = []
+    skipped_non_16x9 = []
     for d in frame_dirs:
         d = os.path.abspath(d)
         if not os.path.isdir(d):
@@ -294,7 +303,10 @@ def collect_frames(frame_dirs, limit_per_dir=0, sample_every=1):
                 if img is None:
                     continue
                 h, w = img.shape[:2]
-                if (w, h) != (1280, 720):
+                ok, reason = device_judge.size_verdict(w, h)
+                if not ok:
+                    skipped_non_16x9.append((p, w, h))
+                    print(f"[audit] 跳过：{reason}", flush=True)
                     continue
                 bucket.append(p)
             if sample_every > 1 and len(bucket) > sample_every:
@@ -310,14 +322,33 @@ def collect_frames(frame_dirs, limit_per_dir=0, sample_every=1):
                 seen += 1
             if limit_per_dir and seen >= limit_per_dir:
                 break
+    if skipped_non_16x9:
+        print(f"[audit] 跳过非 16:9 帧 {len(skipped_non_16x9)} 张"
+              f"（前 3 张：{[f'{os.path.basename(p)} {w}x{h}' for p, w, h in skipped_non_16x9[:3]]}）",
+              flush=True)
     return frames
 
 
 def read_frame(path):
+    """读一帧；16:9 但非 1280x720 的帧先缩到基准画布再返回（非 16:9 返回 None）。
+
+    roi / 模板都按 1280x720 基准写，所以匹配前必须让帧落在同一坐标系；
+    原来这里直接把 1920x1080 帧丢掉，等于"换了分辨率就一条帧都用不上"。
+    """
     import cv2
     import numpy as np
 
-    return cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
+    img = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        return None
+    h, w = img.shape[:2]
+    if (w, h) == (BASELINE_W, BASELINE_H):
+        return img
+    ok, _reason = device_judge.size_verdict(w, h)
+    if not ok:
+        return None
+    interp = cv2.INTER_AREA if w > BASELINE_W else cv2.INTER_LINEAR
+    return cv2.resize(img, (BASELINE_W, BASELINE_H), interpolation=interp)
 
 
 def match_templates(rows, frames, outdir, thr_margin_p0=0.05, thr_margin_p1=0.15):

@@ -456,6 +456,9 @@ tools/.gpl-3.0.txt
 
 # Tools
 tools/ImageCropper/**/*.png
+!tools/release/
+!tools/release/**
+tools/release/__pycache__/
 
 config
 debug
@@ -469,3 +472,6 @@ assets/interface_别人的.json
 
 # 运行时截图 / 日志 / 状态文件（脚本输出落盘于此，不入库）
 sandbox/
+
+# 角斗场编队运行时状态（工具/实机跑动生成，不入库）
+agent/jdc_state.json

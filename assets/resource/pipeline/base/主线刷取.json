@@ -105,8 +105,7 @@
         "expected": [
             "虚拟场域",
             "琥拟场域",
-            "拟场域",
-            "场域"
+            "拟场域"
         ],
         "roi": [
             1060,
@@ -147,6 +146,7 @@
     "主线刷取_入口识别_第二次": {
         "next": [
             "主线刷取_点击虚拟场域_第二次",
+            "主线刷取_入口遮挡检测",
             "主线刷取_入口等待_第三次"
         ],
         "$__mpe_code": {
@@ -161,8 +161,7 @@
         "expected": [
             "虚拟场域",
             "琥拟场域",
-            "拟场域",
-            "场域"
+            "拟场域"
         ],
         "roi": [
             1060,
@@ -203,6 +202,7 @@
     "主线刷取_入口识别_第三次": {
         "next": [
             "主线刷取_点击虚拟场域_第三次",
+            "主线刷取_入口遮挡检测",
             "主线刷取_未找到入口_失败"
         ],
         "$__mpe_code": {
@@ -217,8 +217,7 @@
         "expected": [
             "虚拟场域",
             "琥拟场域",
-            "拟场域",
-            "场域"
+            "拟场域"
         ],
         "roi": [
             1060,
@@ -248,7 +247,7 @@
         "custom_action": "mainstory",
         "custom_action_param": {
             "operation": "abort",
-            "reason": "连续3次未识别到「虚拟场域」入口，无法进入主线页"
+            "reason": "三次入口识别/点击均未进入主线页（入口位判为非遮挡：state=entry/empty，未读到入口名或只读到小角标），无法进入主线页"
         },
         "focus": "入口识别失败：明确失败，不允许以「正常完成」收尾（旧写法是洗白点）",
         "$__mpe_code": {
@@ -362,6 +361,7 @@
         },
         "focus": "锚定画布左上边界（相邻帧感知哈希一致）→ 逐视口 OCR 找 0/x 区域 → 点击进入 → 两级校验（章节页 + 关卡挑战按钮）→ 认「新」角标选关，全部失败即明确失败",
         "next": [
+            "主线刷取_已至最新章节",
             "主线刷取_剧情关已到",
             "主线刷取_首通详情已到",
             "主线刷取_关卡详情已到"
@@ -373,6 +373,24 @@
             "position": {
                 "x": 2150,
                 "y": 140
+            }
+        }
+    },
+    "主线刷取_已至最新章节": {
+        "recognition": "Custom",
+        "custom_recognition": "mainstory_state",
+        "custom_recognition_param": {
+            "expected": "region:end_of_content"
+        },
+        "action": "DoNothing",
+        "focus": "P-075：当前模式已推进至最新开放阶段且无未通关/带新角标关卡，优雅收尾",
+        "next": [
+            "主线刷取_刷取完成"
+        ],
+        "$__mpe_code": {
+            "position": {
+                "x": 2400,
+                "y": 40
             }
         }
     },
@@ -890,7 +908,8 @@
         "post_delay": 1000,
         "next": [
             "主线刷取_扫荡结算检查",
-            "[JumpBack]主线刷取_意外_芯片仓满"
+            "[JumpBack]主线刷取_意外_芯片仓已满清理",
+            "[JumpBack]主线刷取_意外_芯片仓满通知"
         ],
         "$__mpe_code": {
             "position": {
@@ -921,7 +940,8 @@
         "max_hit": 3,
         "next": [
             "主线刷取_扫荡结算检查",
-            "[JumpBack]主线刷取_意外_芯片仓满",
+            "[JumpBack]主线刷取_意外_芯片仓已满清理",
+            "[JumpBack]主线刷取_意外_芯片仓满通知",
             "主线刷取_回到关卡详情"
         ],
         "$__mpe_code": {
@@ -1010,7 +1030,7 @@
     "主线刷取_返回主页": {
         "recognition": "DirectHit",
         "action": "Click",
-        "target": [
+        "roi": [
             220,
             45,
             4,
@@ -1302,7 +1322,7 @@
     "主线刷取_点外边缘_一下": {
         "recognition": "DirectHit",
         "action": "Click",
-        "target": [
+        "roi": [
             1120,
             360,
             4,
@@ -1322,7 +1342,7 @@
     "主线刷取_点外边缘_两下": {
         "recognition": "DirectHit",
         "action": "Click",
-        "target": [
+        "roi": [
             1120,
             360,
             4,
@@ -1342,7 +1362,7 @@
     "主线刷取_点外边缘_三下": {
         "recognition": "DirectHit",
         "action": "Click",
-        "target": [
+        "roi": [
             1120,
             360,
             4,
@@ -1363,7 +1383,7 @@
     "主线刷取_点外边缘_继续": {
         "recognition": "DirectHit",
         "action": "Click",
-        "target": [
+        "roi": [
             1120,
             360,
             4,
@@ -1399,33 +1419,243 @@
             }
         }
     },
-    "主线刷取_意外_芯片仓满": {
-        "recognition": "OCR",
-        "expected": [
-            "芯片仓库已达上限",
-            "芯片仓库",
-            "超过容量"
+    "主线刷取_意外_芯片仓满通知": {
+        "recognition": "And",
+        "all_of": [
+            {
+                "recognition": "OCR",
+                "roi": [280, 290, 720, 60],
+                "expected": ["^芯片仓库已达上限"],
+                "threshold": 0.6
+            },
+            {
+                "recognition": "OCR",
+                "roi": [560, 420, 160, 70],
+                "expected": ["^确定$"],
+                "threshold": 0.6
+            }
         ],
-        "roi": [
-            280,
-            290,
-            720,
-            60
-        ],
-        "threshold": 0.2,
+        "box_index": 1,
         "action": "Click",
-        "target": [
-            638,
-            447,
-            4,
-            4
-        ],
         "post_delay": 1200,
+        "timeout": 6000,
+        "focus": "通知弹窗（非破坏，P-037）：只有「芯片仓库已达上限，超过容量的芯片将通过邮件发送到邮箱中…」这句整句 +「确定」按钮同时在场才点确定；Click 点的是识别到的「确定」按钮框中心（box_index=1），不再写死 (638,447)。旧实现 expected=['芯片仓库已达上限','芯片仓库','超过容量'] threshold=0.2 盲点 (638,447)，扫荡路径遇到「芯片仓已满，是否进行清理？」会误点确定删芯片",
         "$__mpe_code": {
             "position": {
                 "x": 6600,
                 "y": -260
             }
         }
+    },
+    "主线刷取_意外_芯片仓已满清理": {
+        "recognition": "OCR",
+        "roi": [320, 280, 640, 220],
+        "expected": ["芯片仓已满", "是否进行清理"],
+        "threshold": 0.6,
+        "action": "DoNothing",
+        "timeout": 5000,
+        "next": ["主线刷取_意外_芯片仓已满清理_点取消"],
+        "on_error": ["主线刷取_意外_芯片仓已满清理_留帧"],
+        "focus": "危险弹窗只识别不动手（P-037）：「芯片仓已满，是否进行清理？」的「确定」会删除芯片，本节点只认文案，把点击交给 _点取消，绝不点确定",
+        "$__mpe_code": {
+            "position": {
+                "x": 6600,
+                "y": -380
+            }
+        }
+    },
+    "主线刷取_意外_芯片仓已满清理_点取消": {
+        "recognition": "OCR",
+        "roi": [320, 280, 640, 220],
+        "expected": ["^取消$"],
+        "threshold": 0.6,
+        "action": "Click",
+        "post_delay": 1000,
+        "timeout": 4000,
+        "next": ["主线刷取_意外_芯片仓已满清理_留帧"],
+        "on_error": ["主线刷取_意外_芯片仓已满清理_留帧"],
+        "focus": "危险弹窗只点「取消」（P-037）：OCR 只认整句 ^取消$，Click 点识别框中心（无绝对坐标）；认不到取消也走 on_error 留帧+失败，不许带着弹窗继续扫荡",
+        "$__mpe_code": {
+            "position": {
+                "x": 6800,
+                "y": -380
+            }
+        }
+    },
+    "主线刷取_意外_芯片仓已满清理_留帧": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "ui_mask_snapshot",
+        "custom_action_param": {
+            "label": "mainstory_chip_full",
+            "reason": "主线刷取：扫荡遇到芯片仓已满清理弹窗，已取消并留帧"
+        },
+        "next": ["主线刷取_意外_芯片仓已满清理_失败"],
+        "on_error": ["主线刷取_意外_芯片仓已满清理_失败"],
+        "$__mpe_code": {
+            "position": {
+                "x": 7000,
+                "y": -380
+            }
+        }
+    },
+    "主线刷取_意外_芯片仓已满清理_失败": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "task_fail",
+        "custom_action_param": {
+            "reason": "主线刷取：扫荡遇到芯片仓已满清理弹窗，已取消并终止（不自动删芯片）",
+            "cleanup_entry": "通用_回主界面并结束"
+        },
+        "next": [],
+        "on_error": [],
+        "$__mpe_code": {
+            "position": {
+                "x": 7200,
+                "y": -380
+            }
+        }
+    },
+    "主线刷取_入口遮挡检测": {
+        "recognition": "Custom",
+        "custom_recognition": "mainstory_state",
+        "custom_recognition_param": {
+            "expected": "entry:occluded"
+        },
+        "action": "DoNothing",
+        "focus": "入口位被其它内容占据的通用判据：不看横幅文案（横幅会轮换），只看入口 ROI 里读到的文字是不是够大、且不是入口名。命中才转确定性导航，不命中继续原重试",
+        "timeout": 8000,
+        "next": [
+            "主线刷取_转出击_确认主界面"
+        ]
+    },
+    "主线刷取_转出击_确认主界面": {
+        "recognition": "OCR",
+        "expected": ["基地", "任务", "编队"],
+        "roi": [560, 570, 440, 145],
+        "threshold": 0.2,
+        "pre_wait_freezes": {
+            "time": 400,
+            "threshold": 0.95
+        },
+        "action": "DoNothing",
+        "focus": "备用路径第 1 步：先认清自己在主界面（底栏三按钮），认不到就不点",
+        "timeout": 15000,
+        "next": [
+            "主线刷取_转出击_点出击"
+        ],
+        "on_error": [
+            "主线刷取_转出击_失败"
+        ]
+    },
+    "主线刷取_转出击_点出击": {
+        "recognition": "OCR",
+        "expected": ["出击"],
+        "roi": [1047, 533, 200, 173],
+        "threshold": 0.2,
+        "pre_wait_freezes": {
+            "time": 400,
+            "threshold": 0.95
+        },
+        "action": "Click",
+        "post_delay": 2500,
+        "timeout": 15000,
+        "next": [
+            "主线刷取_转出击_出击菜单已到"
+        ],
+        "on_error": [
+            "主线刷取_转出击_失败"
+        ]
+    },
+    "主线刷取_转出击_出击菜单已到": {
+        "recognition": "OCR",
+        "expected": ["主线剧情", "每日探索"],
+        "roi": [350, 40, 850, 620],
+        "threshold": 0.2,
+        "pre_wait_freezes": {
+            "time": 400,
+            "threshold": 0.95
+        },
+        "action": "DoNothing",
+        "timeout": 15000,
+        "next": [
+            "主线刷取_转出击_点主线章节"
+        ],
+        "on_error": [
+            "主线刷取_转出击_失败"
+        ]
+    },
+    "主线刷取_转出击_点主线章节": {
+        "recognition": "OCR",
+        "expected": ["主线剧情"],
+        "roi": [520, 520, 260, 110],
+        "threshold": 0.2,
+        "pre_wait_freezes": {
+            "time": 400,
+            "threshold": 0.95
+        },
+        "action": "Click",
+        "target": [600, 635, 100, 60],
+        "post_delay": 2500,
+        "focus": "点「主线剧情」分区下方缩略图条里的当前章节卡（2026-11-22 实机验证：该点击进入章节选择页）。点之前必须先读到「主线剧情」标签，认不到不点",
+        "timeout": 15000,
+        "next": [
+            "主线刷取_转出击_章节页已到"
+        ],
+        "on_error": [
+            "主线刷取_转出击_失败"
+        ]
+    },
+    "主线刷取_转出击_章节页已到": {
+        "recognition": "OCR",
+        "expected": ["虚拟场域", "寒寂回声", "敬请期待"],
+        "roi": [40, 180, 900, 480],
+        "threshold": 0.2,
+        "pre_wait_freezes": {
+            "time": 400,
+            "threshold": 0.95
+        },
+        "action": "DoNothing",
+        "focus": "章节选择页判据：横向章节卡同屏（07 虚拟场域 / 06 寒寂回声 / 敬请期待）。不是这一页就不点章节卡",
+        "timeout": 15000,
+        "next": [
+            "主线刷取_转出击_点虚拟场域"
+        ],
+        "on_error": [
+            "主线刷取_转出击_失败"
+        ]
+    },
+    "主线刷取_转出击_点虚拟场域": {
+        "recognition": "OCR",
+        "expected": ["虚拟场域"],
+        "roi": [440, 380, 280, 130],
+        "threshold": 0.2,
+        "pre_wait_freezes": {
+            "time": 400,
+            "threshold": 0.95
+        },
+        "action": "Click",
+        "post_delay": 2500,
+        "focus": "只点读到「虚拟场域」的那张章节卡：章节名对不上就失败，绝不盲点别的章节",
+        "timeout": 15000,
+        "next": [
+            "主线刷取_主线页已到",
+            "主线刷取_主线页_主脉链路",
+            "主线刷取_主线页_世界树之巅",
+            "主线刷取_主线页_困难可见"
+        ],
+        "on_error": [
+            "主线刷取_转出击_失败"
+        ]
+    },
+    "主线刷取_转出击_失败": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "mainstory",
+        "custom_action_param": {
+            "operation": "abort",
+            "reason": "入口位被其它内容占据（遮挡判定命中：ROI 内读到够大的非入口文字），改走「出击→主线剧情→虚拟场域章节」确定性导航后仍未到主线地图页（出击按钮／出击二级菜单／章节选择页／虚拟场域卡 任一步未认到）"
+        },
+        "focus": "备用路径失败：留帧 + 明确失败，不得以「正常完成」收尾"
     }
 }

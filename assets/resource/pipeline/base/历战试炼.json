@@ -1,100 +1,545 @@
 {
     "历战试炼": {
+        "recognition": "DirectHit",
+        "action": "DoNothing",
+        "max_hit": 5,
         "next": [
-            "活动探索-首页-出击",
-            "历战试炼-关卡选择",
-            "[JumpBack]通用-返回主页"
-        ]
-    },
-    "历战试炼-关卡选择": {
-        "recognition": "OCR",
-        "expected": [
-            "列表视图"
+            "历战试炼_入口_闸"
         ],
-        "pre_wait_freezes": {
-            "time": 1000,
-            "threshold": 0.95
-        },
-        "roi": [
-            1034,
-            571,
-            156,
-            66
+        "on_error": [
+            "历战试炼_入口_未确认"
         ],
-        "action": "Click",
-        "next": [
-            "历战试炼-高进度(暂时为大于10)",
-            "历战试炼_限时首领"
-        ]
+        "next_doc": "入口自足：已在关卡列表/开场页/活动探索页/主页四类面都能进，认不到就 task_fail，绝不盲点。2026-11-28 P-237b：原 next（活动探索-首页-出击 / 历战试炼-关卡列表 / [JumpBack]通用-返回主页）已整体搬进 历战试炼_入口_闸（Or 复用四个真识别节点的 recognition）；入口只做判面，不带点击。"
     },
-    "历战试炼-高进度(暂时为大于10)": {
-        "recognition": "OCR",
-        "expected": "^ (1 [1-9]| [2-9]d+) (.d+)?$",
-        "roi": [
-            374,
-            207,
-            23,
-            25
+    "历战试炼_入口_闸": {
+        "recognition": "Or",
+        "any_of": [
+            "历战试炼-关卡列表",
+            "历战试炼_开场页",
+            "历战试炼_已在活动探索页",
+            "历战试炼_首页出击"
         ],
         "action": "DoNothing",
+        "focus": "判据：当前画面是不是历战试炼入口链上的四类面之一——关卡列表（量产型防卫用机兵）/ 特遣挑战开场页（特遣挑战）/ 活动探索卡片页（活动探索 560,70,240,50）/ 主页出击（StartUp/chuji_core.png）。任一命中就把控制权交给对应真识别节点，闸自己不动手。",
+        "timeout": 8000,
+        "pre_wait_freezes": {
+            "time": 800,
+            "threshold": 0.95
+        },
         "next": [
-            "通用-返回主页"
-        ]
+            "历战试炼-关卡列表",
+            "历战试炼_开场页",
+            "历战试炼_已在活动探索页",
+            "历战试炼_首页出击",
+            "历战试炼_唤醒屏幕",
+            "[JumpBack]子任务_进入首页",
+            "历战试炼_入口_未确认"
+        ],
+        "on_error": [
+            "历战试炼_入口_未确认"
+        ],
+        "next_doc": "Or 只借四个既有节点的 recognition（不借它们的动作）：任一命中就转到同名节点由它自己执行。四类锚点全缺失时先 [JumpBack]子任务_进入首页 回主页重进一次；仍认不到才落到 历战试炼_入口_未确认（task_fail）。 2026-11-28 P-237c：四个真锚点之后、[JumpBack]子任务_进入首页 之前插入 历战试炼_唤醒屏幕（待机屏保时钟，命中才点，next 回本闸重判，max_hit 3 封顶），修「壳只跑 pretask、游戏停在屏保」时 chuji 模板 0.3078 导致入口闸直接 fail-closed 的问题。"
     },
-    "历战试炼_限时首领": {
+    "历战试炼_唤醒屏幕": {
         "recognition": "OCR",
         "expected": [
-            "关闭任务"
+            "^[0-2]?\\d\\s*[:：.]\\s*[0-5]\\d"
         ],
+        "roi": [
+            0,
+            470,
+            760,
+            250
+        ],
+        "threshold": 0.2,
         "pre_wait_freezes": {
             "time": 1000,
             "threshold": 0.95
         },
+        "timeout": 15000,
+        "action": "Click",
+        "post_delay": 1800,
+        "max_hit": 3,
+        "next": [
+            "历战试炼_入口_闸"
+        ],
+        "next_doc": "P-237c 2026-11-28：设备待机时游戏会进入自带屏保（左下时钟 11:21 P.M + SATURDAY/2026/11/28 92%），此时主页出击模板 chuji 只有 0.3078、入口闸四锚点全灭。识别与点击语义照抄 启动游戏.json 的 启动_唤醒待机页面（OCR 时钟正则 / roi [0,470,760,250] / threshold 0.2 / pre_wait_freezes 1000,0.95 / Click / post_delay 1800 / max_hit 3）；这是游戏屏保而非 Android 系统锁屏（前台仍是游戏、keyguard=false），禁止 keyevent / 上滑，点识别框中心即可（识别框是时钟纯显示区，无副作用）。next 回入口闸重新判面，不接 进入首页；放在闸的 next 里四个真锚点之后、[JumpBack]子任务_进入首页 之前，保证正常页面不被抢走；max_hit 3 封顶，超限后闸落 子任务_进入首页 与 入口_未确认，不会死循环。"
+    },
+    "历战试炼_开场页": {
+        "recognition": "OCR",
+        "expected": [
+            "特遣挑战",
+            "SPECIAL MISSION"
+        ],
         "roi": [
-            75,
-            118,
-            1131,
-            434
+            390,
+            370,
+            340,
+            120
+        ],
+        "threshold": 0.2,
+        "action": "Click",
+        "post_delay": 1500,
+        "next": [
+            "历战试炼-关卡列表"
+        ],
+        "next_doc": "特遣挑战 / SPECIAL MISSION 开场大卡页：任意位置点一下进关卡列表（实测点 (640,400)）。「点中心会退主页」的旧观察作废——那是开场页已经自动关闭之后才点的误判，不是开场页的真实响应。roi [390,370,340,120]（2026-11-28 我收紧）：覆盖「特遣挑战」(410,406,196,51) 且 y≥370 —— 旧 roi 的 y 从 220 起会框住活动卡片页上那张卡自带的「特遣挑战 开放中」标签（entry_carousel.png 实测 (787,233,111,17) f0.939），开场页会在轮播页误命中并点空；收紧后轮播/关卡列表两帧 OCR 均 0 命中（见 tools/test_lastwar_entry.py 的负例）。原量测帧 tools/fixtures/lastwar/entry_opening.png，覆盖「特遣挑战」(412,406,194,51) 与 SPECIAL MISSION 区 (800,238,61,17)；SPECIAL 被装饰线切开、OCR 只读得出 MISSION，所以生效锚点是「特遣挑战」(f0.919)，英文副标题仅作形态约束。"
+    },
+    "历战试炼_已在活动探索页": {
+        "recognition": "TemplateMatch",
+        "template": "活动/活动探索_标题.png",
+        "roi": [
+            540,
+            60,
+            300,
+            80
+        ],
+        "threshold": 0.9,
+        "action": "DoNothing",
+        "next": [
+            "历战试炼_活动卡"
+        ],
+        "on_error": [
+            "历战试炼_活动卡左滑"
+        ],
+        "next_doc": "活动探索卡片页标题模板（与 香川大典_已在活动探索页 / 末日战线 同模板）。2026-12-01 P-274：原为 OCR，被 历战试炼_入口_闸 的 Or 引用后恒返回空（Or 内 OCR 子节点不通），改 TemplateMatch（模板 170×40，正例 1.0000 / 主界面负例 0.0000，阈值 0.9）。认到标题就去找卡；轮播停在左端时「历战试炼」卡在视口外，活动卡 OCR 必不中，此时 on_error 直接左滑一屏（MaaFW 实测：节点 next 全不中才会走 on_error，所以滑动兜底挂在这里，否则入口在原地断链）。"
+    },
+    "历战试炼_活动卡": {
+        "recognition": "OCR",
+        "expected": [
+            "历战试炼"
+        ],
+        "roi": [
+            0,
+            470,
+            1280,
+            64
+        ],
+        "threshold": 0.2,
+        "action": "Click",
+        "post_delay": 2500,
+        "next": [
+            "历战试炼_开场页",
+            "历战试炼_活动卡左滑"
+        ],
+        "next_doc": "卡名整行 y≈470–534，点卡名文字框中心 → 特遣挑战开场大卡页。expected 只留整词「历战试炼」：轮播帧 entry_carousel.png 实测整词 f0.990 命中，不需要「历战试」掉字别名（多一个别名只多一处误命中面）。点完先认开场页，认不到（轮播停在左端点空）才左滑一屏。"
+    },
+    "历战试炼_活动卡左滑": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "ui_swipe",
+        "custom_action_param": {
+            "preset": "slow_left"
+        },
+        "post_delay": 800,
+        "max_hit": 2,
+        "next": [
+            "历战试炼_活动卡左滑_闸"
+        ],
+        "on_error": [
+            "历战试炼_入口_未确认"
+        ],
+        "next_doc": "整体左滑一屏（slow_left 预设＝1100,430 → 300,430 / 600ms）；最多两屏，滑完先过闸确认还在卡片页。"
+    },
+    "历战试炼_活动卡左滑_闸": {
+        "recognition": "OCR",
+        "expected": [
+            "活动探索"
+        ],
+        "roi": [
+            560,
+            70,
+            240,
+            50
+        ],
+        "threshold": 0.2,
+        "action": "DoNothing",
+        "focus": "判据：滑完一屏后还停在活动探索卡片页（标题「活动探索」在 560,70,240,50）；在 → 回去继续认卡名，不在 → 认为活动卡找不到（活动可能已关闭），不再盲滑。",
+        "timeout": 8000,
+        "pre_wait_freezes": {
+            "time": 800,
+            "threshold": 0.95
+        },
+        "next": [
+            "历战试炼_活动卡",
+            "历战试炼_活动卡未找到"
+        ],
+        "on_error": [
+            "历战试炼_入口_未确认"
+        ]
+    },
+    "历战试炼_活动卡未找到": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "task_skip",
+        "custom_action_param": {
+            "reason": "历战试炼：活动探索页滑了两屏仍未找到「历战试炼」卡（活动可能已关闭），本轮跳过"
+        },
+        "next": []
+    },
+    "历战试炼_首页出击": {
+        "recognition": "TemplateMatch",
+        "template": "StartUp/chuji_core.png",
+        "roi": [
+            1094,
+            539,
+            176,
+            175
+        ],
+        "action": "Click",
+        "post_delay": 2000,
+        "next": [
+            "历战试炼_出击页活动探索入口"
+        ],
+        "next_doc": "主页「出击」按钮，与 首页_出击 / 香川大典_首页出击 同模板同 ROI。"
+    },
+    "历战试炼_出击页活动探索入口": {
+        "recognition": "OCR",
+        "expected": [
+            "活动探索"
+        ],
+        "roi": [
+            540,
+            98,
+            215,
+            95
+        ],
+        "threshold": 0.2,
+        "action": "Click",
+        "post_delay": 2500,
+        "next": [
+            "历战试炼_已在活动探索页"
+        ],
+        "next_doc": "出击选择页上的「活动探索」入口；y≈154 与卡片页标题 y≈84~103 靠 roi 区分。"
+    },
+    "历战试炼_入口_未确认": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "task_fail",
+        "custom_action_param": {
+            "reason": "历战试炼：入口四类锚点（关卡列表 / 特遣挑战开场页 / 活动探索卡片页 / 主页出击）都没认到，停手不盲点",
+            "cleanup_entry": "通用_回主界面并结束"
+        },
+        "focus": "判据：入口四类锚点（关卡列表 / 特遣挑战开场页 / 活动探索卡片页 / 主页出击）全部缺失，已经无处可去；此时停手 task_fail，绝不盲点。",
+        "timeout": 10000,
+        "next": [],
+        "on_error": [],
+        "next_doc": "task_fail 契约（agent/my_action.py:36-75）：next / on_error 必须为空数组，否则会被判成功。"
+    },
+    "历战试炼-关卡列表": {
+        "recognition": "OCR",
+        "expected": [
+            "量产型防卫用机兵"
+        ],
+        "roi": [
+            20,
+            120,
+            400,
+            80
         ],
         "threshold": 0.7,
         "action": "Click",
+        "post_delay": 1500,
         "next": [
-            "历战试炼_难度选择"
+            "历战试炼-关卡详情页"
+        ],
+        "next_doc": "关卡只打前三个的第一个（量产型防卫用机兵）；挑战难度不做，见 agent/lastwar_page.py 文档。2026-11-28 P-237b 只修锚点 roi [20,150,240,70] → [20,120,400,80]：旧框在 entry_stages.png 上把卡名上半裁掉（文字 y144..166）、右边界 260 也切了字（文字右端 337），离线 OCR 返回 0 条，入口闸认不到关卡列表页；阈值/动作/post_delay 一字未动。P-237c：识别框只是卡名文字（真帧 stage_list.png 上 box [166,144,172,22]），点它会点在标题带上，所以补显式 target 中心 (223,350) = 第 1 张卡的卡面中心（总管 2026-11-28 23:23 真机点这里进关卡详情页）；下一跳由「打开任务奖励」改成「关卡详情页」——难度锁只在那页成立。",
+        "target": [
+            173,
+            300,
+            100,
+            100
         ]
     },
-    "历战试炼_难度选择": {
-        "recognition": "TemplateMatch",
-        "template": "历战试炼-锁定.png",
-        "post_delay": 300,
-        "roi": [
-            269,
-            588,
-            554,
-            78
-        ],
-        "order_by": "Horizontal",
-        "index": 1,
-        "action": "Click",
-        "target": true,
-        "target_offset": [
-            -160,
-            0,
-            0,
-            0
-        ],
-        "next": [
-            "历战试炼-开始战斗"
-        ]
-    },
-    "历战试炼-开始战斗": {
+    "历战试炼-关卡详情页": {
         "recognition": "OCR",
-        "expected": "开始战斗",
+        "expected": [
+            "难度选择"
+        ],
+        "roi": [
+            430,
+            510,
+            220,
+            80
+        ],
+        "threshold": 0.7,
+        "pre_wait_freezes": {
+            "time": 800,
+            "threshold": 0.95
+        },
+        "timeout": 8000,
+        "action": "DoNothing",
+        "next": [
+            "历战试炼-打开任务奖励"
+        ],
+        "on_error": [
+            "历战试炼-关卡详情页_未确认"
+        ],
+        "next_doc": "关卡详情页（真帧 .tmp/p237d/06_detail.png）：底部大字「难度选择」实测 box [453,533,174,51]，离线 OCR 0.992；四档 tab 文字中心 普通(357,625)/困难(478,625)/地狱(597,625)/挑战(718,625)，锁 = tab 中心右侧 +25 起 30x25 白锁（本帧 困难 选中，普通/困难无锁，地狱/挑战带锁）。这是唯一能读难度锁的页面：命中才允许往下读任务奖励、才允许决策读锁；认不到就 task_fail 回主界面（绝不在关卡列表/主页上读锁——0.519/1.000 的假锁就是这么来的）。换队回来 / 战斗结算回来也走这里。"
+    },
+    "历战试炼-打开任务奖励": {
+        "recognition": "OCR",
+        "expected": [
+            "任务目标"
+        ],
+        "roi": [
+            38,
+            593,
+            155,
+            51
+        ],
+        "threshold": 0.7,
+        "action": "Click",
+        "post_delay": 1200,
+        "next": [
+            "历战试炼-读取任务奖励"
+        ],
+        "next_doc": "先读任务奖励页（阵营任务进度），再决定打哪几场。"
+    },
+    "历战试炼-读取任务奖励": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "lastwar_read_reward",
+        "custom_action_param": {
+            "mode": "initial",
+            "cap": "地狱",
+            "faction_limit": 6,
+            "faction_task": true
+        },
+        "next": [
+            "历战试炼-关闭任务奖励"
+        ],
+        "next_doc": "滚屏读任务奖励 → 解析阵营行 → plan() 生成待做队列（同阵营三档连排），状态落 logs/lastwar_state.json。面板选项会覆盖 cap / faction_limit / faction_task。"
+    },
+    "历战试炼-关闭任务奖励": {
+        "recognition": "DirectHit",
+        "target": [
+            58,
+            30,
+            30,
+            30
+        ],
+        "action": "Click",
+        "post_delay": 900,
+        "next": [
+            "历战试炼-决策"
+        ],
+        "next_doc": "任务奖励页左上返回箭头（中心 73,45）。"
+    },
+    "历战试炼-决策": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "lastwar_decide",
+        "next": [
+            "历战试炼-决策_未确认"
+        ],
+        "next_doc": "在关卡详情页读难度锁：锁着的档整档跳过并记原因（不盲点）；队列空 → 一键领取；要换阵营 → 开始战斗_换队（先导航到队伍页/编队页）；同队 → 直接选难度。成功路径一律由 override_next 收成一条，静态 next 只留可读的失败出口：agent/lastwar_page.DecideAction 先用「难度选择」OCR 断言当前页，不在关卡详情页就 return False（reason 可读），落 历战试炼-决策_未确认；不再出现「主页空转 20s + reco_timeout 无线索」。",
+        "on_error": [
+            "历战试炼-决策_未确认"
+        ]
+    },
+    "历战试炼-结束还原": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "lastwar_team_restore",
+        "focus": "P-251 收尾还原：队列打完后回主页 → 点底部「编队」tab → 点角色卡进编队页，读当前格位与队伍页 5 个名字，和本次任务开跑前的格位基线（config/lastwar_state.json 的 cells + team_names）做 diff；多出来的格撤掉、基线该有的格补回；最后复核上阵数与战力等于基线。没有基线（本次没换过人）直接放行。",
+        "timeout": 600000,
+        "next": [
+            "历战演练-任务奖励领取"
+        ],
+        "on_error": [
+            "历战试炼-还原_未确认"
+        ],
+        "next_doc": "动作成功 → next 去领奖励；动作返回 False（回不到编队页 / 读不到当前队伍 / 撤人或补人失败 / 复核与基线不一致）→ on_error 落 历战试炼-还原_未确认 走 task_fail。还原失败必须判任务失败，不允许静默 succeeded 把队伍留在换人后的样子（P-251）。"
+    },
+    "历战试炼-还原_未确认": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "task_fail",
+        "custom_action_param": {
+            "reason": "历战试炼：收尾还原队伍失败（回不到编队页 / 读不到当前队伍 / 撤人或补人失败 / 复核与基线不一致）——队伍可能停在换人后的样子，诊断里已给出「格N 应为 XXX」，请手动补回",
+            "cleanup_entry": "通用_回主界面并结束"
+        },
+        "focus": "判据：lastwar_team.restore_after_run 返回 False。",
+        "timeout": 10000,
+        "next": [],
+        "on_error": [],
+        "next_doc": "task_fail 契约（agent/my_action.py:36-75）：next / on_error 必须为空数组，否则会被判成功。"
+    },
+    "历战试炼-开始战斗_换队": {
+        "recognition": "OCR",
+        "expected": [
+            "开始战斗"
+        ],
         "roi": [
             902,
             581,
             319,
             81
         ],
+        "threshold": 0.7,
+        "pre_wait_freezes": {
+            "time": 1000,
+            "threshold": 0.95
+        },
+        "action": "Click",
+        "post_delay": 1500,
+        "next": [
+            "历战试炼-队伍页"
+        ],
+        "on_error": [
+            "历战试炼-队伍页_未确认"
+        ],
+        "next_doc": "换队分支专用：关卡详情页点「开始战斗」（中心 1130,614）进队伍页（实测 06_detail → 07_team）。与直打分支的 历战试炼-开始战斗 同识别同坐标，只差下一跳：MaaFW 的 next 是固定顺序、不能按 agent 状态分派，故两个分支各给一个节点（此偏离记在 .tmp/ledger/p237c.md）。"
+    },
+    "历战试炼-队伍页": {
+        "recognition": "OCR",
+        "expected": [
+            "开始行动"
+        ],
+        "roi": [
+            915,
+            614,
+            316,
+            85
+        ],
+        "threshold": 0.7,
+        "pre_wait_freezes": {
+            "time": 1000,
+            "threshold": 0.95
+        },
+        "timeout": 8000,
+        "action": "DoNothing",
+        "next": [
+            "历战试炼-进入编队页"
+        ],
+        "on_error": [
+            "历战试炼-队伍页_未确认"
+        ],
+        "next_doc": "队伍页断言（真帧 .tmp/p237d/07_team.png）：「第1战队 战力 51035」+ 5 张角色卡（卡中心 y≈390，x≈118/287/452/616/781）+ 助战位(933,389) + 机动战术(1100,326) + 自动设置(1101,393) + 右下「开始行动」中心 (1070,662)、推荐战力 28000；离线 OCR「开始行动」0.999（同一 roi 在关卡详情页上读到的是「开始战斗」，不会串页）。只有真在队伍页才允许去点角色卡进编队页。"
+    },
+    "历战试炼-进入编队页": {
+        "recognition": "DirectHit",
+        "target": [
+            488,
+            375,
+            30,
+            30
+        ],
+        "action": "Click",
+        "post_delay": 1500,
+        "next": [
+            "历战试炼-编队页"
+        ],
+        "on_error": [
+            "历战试炼-编队页_未确认"
+        ],
+        "next_doc": "队伍页 → 3x3 编队页的唯一实测入口 = 点任意角色卡（总管 2026-11-28 23:23 tap(503,390) 直进编队页，帧 .tmp/p237d/08_after_card.png）。旧注释里「点自动设置 (1101,393)」是推断，实测不成立，已作废。target 中心 (503,390) 落在第 3 张卡（x≈452）的卡面上，不点队长卡（x≈118）以免误触队长操作。P-241（2026-11-29 04:13 真机）：原 target [453,340,100,100] 让 MaaFW 随机取点落在 (475,437)——那是卡片下半的「等级.N」条，点了不响应（实测同一页点 (475,437) 画面无变化、点 (503,390) 才进编队页）⇒ 收窄成 30x30，保证随机点始终落在可点的卡面插画上。"
+    },
+    "历战试炼-编队页": {
+        "recognition": "OCR",
+        "expected": [
+            "清空队伍"
+        ],
+        "roi": [
+            47,
+            544,
+            87,
+            80
+        ],
+        "threshold": 0.7,
+        "pre_wait_freezes": {
+            "time": 1000,
+            "threshold": 0.95
+        },
+        "timeout": 8000,
+        "action": "DoNothing",
+        "next": [
+            "历战试炼-换队"
+        ],
+        "on_error": [
+            "历战试炼-进入编队页_重试"
+        ],
+        "next_doc": "3x3 编队页断言（真帧 .tmp/p237d/08_after_card.png）：左列 自动设置(54,328)/机动战术(54,418)/编队预设(52,506)/清空队伍(50,596)，九宫格 191–652 x 167–623，右侧候选 3 列 x 4 行（列左界 778/944/1110，行上界 90/228/366/504），筛选(1184,36)，上阵 5/5≈(32,180)。离线 OCR「清空队伍」0.996 box [51,598,76,20]。命中才允许跑 lastwar_team 的九宫格换人；认不到就 task_fail（agent 侧同样 fail-closed：不认锚点绝不盲点格子）。"
+    },
+    "历战试炼-进入编队页_重试": {
+        "recognition": "DirectHit",
+        "target": [
+            488,
+            375,
+            30,
+            30
+        ],
+        "action": "Click",
+        "post_delay": 1500,
+        "max_hit": 2,
+        "next": [
+            "历战试炼-编队页"
+        ],
+        "on_error": [
+            "历战试炼-编队页_未确认"
+        ],
+        "next_doc": "P-241：编队页锚点没出现时再点一次角色卡（max_hit 2，用尽后 on_error 直接走 task_fail 编队页_未确认，不会死循环）。点击矩形与 历战试炼-进入编队页 同源 30x30，全落在卡面插画上（真机 2026-11-29 04:18 实测 y≈437 的等级条点了不响应）。"
+    },
+    "历战试炼-换队": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "lastwar_team_request",
+        "custom_action_param": {
+            "pick_1": false,
+            "pick_2": false,
+            "pick_3": false,
+            "pick_4": false,
+            "pick_5": false,
+            "pick_6": false,
+            "pick_7": false,
+            "pick_8": false,
+            "pick_9": false
+        },
+        "next": [
+            "历战试炼-队伍页回详情"
+        ],
+        "next_doc": "调用 agent/lastwar_team.request_team(faction, cells, 2) 再 run_task(TEAM_TASK_ENTRY)；本节点不实现拖拽。pick_1..pick_9 = 面板上「允许换人的九宫格格子」。P-237c：prior 的 on_error 是「队伍页返回关卡详情」（DirectHit 盲点左上返回）——在错页上盲点会把界面带偏到主页，决策再空转 20s；现在改为收进可读 task_fail（回主界面并留帧）。P-242：换队完成后不能点队伍页的「开始行动」——那会用页面上残留的难度开战（2026-11-29 11:48 真机计划 山脉·普通、实际打了 困难），next 改走 回详情 → 选难度 → 开始战斗。",
+        "on_error": [
+            "历战试炼-换队_未确认"
+        ]
+    },
+    "历战试炼-队伍页回详情": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "lastwar_back_to_detail",
+        "next": [
+            "历战试炼-选难度"
+        ],
+        "next_doc": "换队退出停在队伍页（历战试炼_编队_退出回队伍页），先点左上返回回关卡详情页并断言「难度选择」可读；已在详情页则直接放行。P-242：队伍页的「开始行动」会沿用页面上残留的难度开战——2026-11-29 11:48 真机计划 山脉·普通、战斗胜利页显示 困难、任务奖励里 普通 仍是 0/1，所以换队后必须回详情页重新选难度。agent 侧只在确认是队伍页/编队页时才点返回（同 lastwar_team 的弹窗识别），断言不过落 历战试炼-回详情页_未确认。",
+        "on_error": [
+            "历战试炼-回详情页_未确认"
+        ]
+    },
+    "历战试炼-选难度": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "lastwar_pick_difficulty",
+        "next": [
+            "历战试炼-开始战斗"
+        ],
+        "next_doc": "按 tab 文字点目标档：先判锁（锁着落可打到的最高档并写原因），点完读右上标题复核。P-237c：agent/lastwar_page.PickDifficultyAction 先做「难度选择」页面断言，不在关卡详情页就 return False（不在错页上盲点 tab），落 历战试炼-选难度_未确认。",
+        "on_error": [
+            "历战试炼-选难度_未确认"
+        ]
+    },
+    "历战试炼-开始战斗": {
+        "recognition": "OCR",
+        "expected": [
+            "开始战斗"
+        ],
+        "roi": [
+            902,
+            581,
+            319,
+            81
+        ],
+        "threshold": 0.7,
         "pre_wait_freezes": {
             "time": 1000,
             "threshold": 0.95
@@ -106,13 +551,16 @@
     },
     "历战试炼-开始行动": {
         "recognition": "OCR",
-        "expected": "开始行动",
+        "expected": [
+            "开始行动"
+        ],
         "roi": [
             915,
             614,
             316,
             85
         ],
+        "threshold": 0.7,
         "pre_wait_freezes": {
             "time": 1000,
             "threshold": 0.95
@@ -135,55 +583,103 @@
         "timeout": 1200000,
         "next": [
             "[JumpBack]跳过首领演出动画",
+            "历战试炼_战斗结束",
             "[JumpBack]战斗_确认自动战斗",
             "[JumpBack]战斗_启用二倍速",
-            "历战试炼_战斗结束",
             "历战试炼_战斗中"
         ]
     },
     "历战试炼_战斗结束": {
         "recognition": "OCR",
         "expected": [
-            "等级"
+            "战斗胜利",
+            "战斗失败"
         ],
         "roi": [
-            210,
-            481,
-            97,
-            82
+            13,
+            13,
+            520,
+            160
         ],
+        "threshold": 0.7,
         "action": "Click",
+        "target": [
+            600,
+            360,
+            80,
+            80
+        ],
         "post_delay": 2000,
         "next": [
-            "历战试炼-下一难度",
-            "历战试炼_挑战难度",
-            "历战演练-任务奖励领取",
+            "历战试炼-打开任务奖励_复查",
+            "历战试炼-复查进度",
             "通用-返回主页"
-        ]
-    },
-    "历战试炼-下一难度": {
-        "recognition": "TemplateMatch",
-        "template": "历战试炼-挑战锁定.png",
-        "roi": [
-            271,
-            596,
-            540,
-            60
         ],
-        "action": "DoNothing",
-        "next": [
-            "历战试炼_难度选择"
+        "next_doc": "先点掉胜利/失败结算页 → 回到关卡详情页 → 点左下「任务目标」打开任务奖励页 → 复查。真机 2026-11-29 13:40 帧 verify_counter_missing_20261129_134014.png 证明：点掉结算页后落在**关卡详情页**（不是任务奖励页），直接复查会读到「排行/任务目标」那一屏、找不到通关计数行。已在任务奖励页时 OCR「任务目标」不命中，列表按顺序落到 复查进度。",
+        "rate_limit": 1000,
+        "timeout": 1200000,
+        "on_error": [
+            "历战试炼-复查失败_终止"
         ]
     },
-    "历战演练-任务奖励领取": {
+    "历战试炼-打开任务奖励_复查": {
         "recognition": "OCR",
-        "expected": "任务目标",
+        "expected": [
+            "任务目标"
+        ],
         "roi": [
             38,
             593,
             155,
             51
         ],
+        "threshold": 0.7,
+        "action": "Click",
+        "post_delay": 1200,
+        "next": [
+            "历战试炼-复查进度"
+        ],
+        "next_doc": "关卡详情页左下「任务目标」（中心 113,619）→ 打开任务奖励页（真机验证：列表页标题「任务奖励」+ 通关计数行）。"
+    },
+    "历战试炼-复查进度": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "lastwar_verify_progress",
+        "next": [
+            "历战试炼-关闭任务奖励_复查"
+        ],
+        "on_error": [
+            "历战试炼-复查失败_终止"
+        ],
+        "next_doc": "重读同一阵营/难度那一行：cur 必须恰好 +1；不变/回落/跳变都 abort 并写可读原因（留帧 debug/lastwar/）。"
+    },
+    "历战试炼-关闭任务奖励_复查": {
+        "recognition": "DirectHit",
+        "target": [
+            58,
+            30,
+            30,
+            30
+        ],
+        "action": "Click",
+        "post_delay": 900,
+        "next": [
+            "历战试炼-决策"
+        ],
+        "next_doc": "关掉任务奖励页回到关卡详情，进下一轮决策（同队继续下一档，或换阵营）。"
+    },
+    "历战演练-任务奖励领取": {
+        "recognition": "OCR",
+        "expected": [
+            "任务目标"
+        ],
+        "roi": [
+            38,
+            593,
+            155,
+            51
+        ],
+        "threshold": 0.7,
         "action": "Click",
         "post_wait_freezes": {
             "time": 1000,
@@ -197,13 +693,16 @@
     },
     "历战演练-一键领取": {
         "recognition": "OCR",
-        "expected": "一键领取",
+        "expected": [
+            "一键领取"
+        ],
         "roi": [
             1025,
             86,
             154,
             57
         ],
+        "threshold": 0.7,
         "action": "Click",
         "post_wait_freezes": {
             "time": 1000,
@@ -227,123 +726,116 @@
             "通用-返回主页"
         ]
     },
-    "历战试炼_挑战难度": {
-        "recognition": "OCR",
-        "expected": "挑战",
-        "roi": [
-            306,
-            596,
-            482,
-            68
-        ],
-        "threshold": 0.7,
-        "action": "Click",
-        "next": [
-            "历战试炼_挑战难度_选择",
-            "[JumpBack]历战试炼_挑战难度_选择_右滑"
-        ]
-    },
-    "历战试炼_挑战难度_选择": {
-        "recognition": "OCR",
-        "expected": "1",
-        "pre_delay": 200,
-        "roi": [
-            891,
-            493,
-            356,
-            84
-        ],
-        "action": "Click",
-        "next": [
-            "历战试炼_挑战难度_开始战斗"
-        ]
-    },
-    "历战试炼_挑战难度_选择_右滑": {
-        "target": [
-            1080,
-            503,
-            43,
-            52
-        ],
-        "post_wait_freezes": {
-            "target": [
-                891,
-                493,
-                356,
-                84
-            ],
-            "time": 1000,
-            "threshold": 0.95
-        }
-    },
-    "历战试炼_挑战难度_开始战斗": {
-        "recognition": "OCR",
-        "expected": "开始战斗",
-        "roi": [
-            908,
-            62,
-            310,
-            84
-        ],
-        "pre_delay": 200,
-        "action": "Click",
-        "post_delay": 1000,
-        "next": [
-            "历战试炼_挑战难度_开始行动"
-        ]
-    },
-    "历战试炼_挑战难度_开始行动": {
-        "recognition": "OCR",
-        "expected": "开始行动",
-        "roi": [
-            915,
-            614,
-            316,
-            85
-        ],
-        "pre_wait_freezes": {
-            "time": 1000,
-            "threshold": 0.95
+    "历战试炼-关卡详情页_未确认": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "task_fail",
+        "custom_action_param": {
+            "reason": "历战试炼：关卡列表点了第 1 张卡之后没到关卡详情页（认不到「难度选择」，也没凑齐 2 个难度 tab）——难度锁只在这一页成立，停手不盲判，回主界面留帧再看",
+            "cleanup_entry": "通用_回主界面并结束"
         },
-        "action": "Click",
-        "next": [
-            "历战试炼_挑战难度_战斗中"
-        ]
+        "focus": "判据：关卡详情页锚点（「难度选择」大字 roi [430,510,220,80] / 四档 tab 文字）全缺失。",
+        "timeout": 10000,
+        "next": [],
+        "on_error": [],
+        "next_doc": "task_fail 契约（agent/my_action.py:36-75）：next / on_error 必须为空数组，否则会被判成功。"
     },
-    "历战试炼_挑战难度_战斗中": {
-        "recognition": "TemplateMatch",
-        "template": "Combat/Combat_Combating.png",
-        "roi": [
-            1169,
-            27,
-            105,
-            59
-        ],
-        "rate_limit": 5000,
-        "timeout": 1200000,
-        "next": [
-            "[JumpBack]跳过首领演出动画",
-            "[JumpBack]战斗_确认自动战斗",
-            "[JumpBack]战斗_启用二倍速",
-            "历战试炼_挑战难度_战斗结束",
-            "历战试炼_挑战难度_战斗中"
-        ]
+    "历战试炼-队伍页_未确认": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "task_fail",
+        "custom_action_param": {
+            "reason": "历战试炼：关卡详情页点「开始战斗」之后没到队伍页（roi [915,614,316,85] 里认不到「开始行动」）——不进队伍页就没法进编队页换人，停手不盲点",
+            "cleanup_entry": "通用_回主界面并结束"
+        },
+        "focus": "判据：队伍页锚点「开始行动」缺失（可能在换队/结算动画里，也可能已经飘回别的面）。",
+        "timeout": 10000,
+        "next": [],
+        "on_error": [],
+        "next_doc": "task_fail 契约（agent/my_action.py:36-75）：next / on_error 必须为空数组，否则会被判成功。"
     },
-    "历战试炼_挑战难度_战斗结束": {
-        "recognition": "OCR",
-        "expected": [
-            "等级"
-        ],
-        "roi": [
-            210,
-            481,
-            97,
-            82
-        ],
-        "action": "Click",
-        "post_delay": 2000,
-        "next": [
-            "历战演练-任务奖励领取"
-        ]
+    "历战试炼-编队页_未确认": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "task_fail",
+        "custom_action_param": {
+            "reason": "历战试炼：在队伍页点了角色卡但没进 3x3 编队页（认不到「清空队伍」）——九宫格换人只在编队页成立，停手不盲点格子，回主界面留帧再看",
+            "cleanup_entry": "通用_回主界面并结束"
+        },
+        "focus": "判据：编队页锚点「清空队伍」缺失（roi [47,544,87,80]）。",
+        "timeout": 10000,
+        "next": [],
+        "on_error": [],
+        "next_doc": "task_fail 契约（agent/my_action.py:36-75）：next / on_error 必须为空数组，否则会被判成功。"
+    },
+    "历战试炼-换队_未确认": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "task_fail",
+        "custom_action_param": {
+            "reason": "历战试炼：换队没成功（编队换人返回失败或未就绪：认不到编队页 / 筛不出阵营 / 候选不足 / 拖拽校验不过）——这档没有可信阵容，停手不硬开战",
+            "cleanup_entry": "通用_回主界面并结束"
+        },
+        "focus": "判据：lastwar_team.last_result().ok 非 True，或换队动作直接返回 False。",
+        "timeout": 10000,
+        "next": [],
+        "on_error": [],
+        "next_doc": "task_fail 契约（agent/my_action.py:36-75）：next / on_error 必须为空数组，否则会被判成功。"
+    },
+    "历战试炼-决策_未确认": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "task_fail",
+        "custom_action_param": {
+            "reason": "历战试炼：决策没能在关卡详情页上确认页面（不在详情页，或决策动作本身失败）——绝不在关卡列表/主页上读难度锁，停手不盲判，回主界面留帧再看",
+            "cleanup_entry": "通用_回主界面并结束"
+        },
+        "focus": "判据：DecideAction 的页面断言失败（难度选择 + 难度 tab 都认不到）或决策动作抛错。",
+        "timeout": 10000,
+        "next": [],
+        "on_error": [],
+        "next_doc": "task_fail 契约（agent/my_action.py:36-75）：next / on_error 必须为空数组，否则会被判成功。"
+    },
+    "历战试炼-选难度_未确认": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "task_fail",
+        "custom_action_param": {
+            "reason": "历战试炼：选难度没成功（不在关卡详情页 / 三档全锁 / 点 tab 后标题复核不过）——不盲点 tab、不硬开战，回主界面留帧再看",
+            "cleanup_entry": "通用_回主界面并结束"
+        },
+        "focus": "判据：PickDifficultyAction 的页面断言失败，或锁判据三档全锁，或标题复核两次不匹配。",
+        "timeout": 10000,
+        "next": [],
+        "on_error": [],
+        "next_doc": "task_fail 契约（agent/my_action.py:36-75）：next / on_error 必须为空数组，否则会被判成功。"
+    },
+    "历战试炼-回详情页_未确认": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "task_fail",
+        "custom_action_param": {
+            "reason": "历战试炼：换队完成后回不到关卡详情页（「难度选择」大字与难度 tab 都认不到，且当前页也确认不了是队伍页「开始行动」还是编队页「清空队伍」）——队伍页的「开始行动」会沿用页面上残留的难度开战，绝不盲点返回键硬打，回主界面留帧再看",
+            "cleanup_entry": "通用_回主界面并结束"
+        },
+        "focus": "判据：BackToDetailAction 的页面断言失败（换队后既不在关卡详情页，也确认不了是队伍页/编队页），故不点左上返回键。",
+        "timeout": 10000,
+        "next": [],
+        "on_error": [],
+        "next_doc": "task_fail 契约（agent/my_action.py:36-75）：next / on_error 必须为空数组，否则会被判成功。"
+    },
+    "历战试炼-复查失败_终止": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "task_fail",
+        "custom_action_param": {
+            "reason": "历战试炼：战斗后的进度复查没通过（行缺失 / 歧义 / 未 +1 / 跳变，或结算页点不掉）——按「没找到卡不算成功」的约定直接判失败，原因见 logs/lastwar_state.json 的 aborted 与 debug/lastwar/*.png 诊断帧",
+            "cleanup_entry": "通用_回主界面并结束"
+        },
+        "focus": "判据：lastwar_verify_progress 返回 False（abort 已在 agent 侧写盘留帧），以及 历战试炼_战斗结束 的 next 全部打不通。",
+        "timeout": 10000,
+        "next": [],
+        "on_error": [],
+        "next_doc": "task_fail 契约（agent/my_action.py:36-75）：next / on_error 必须为空数组，否则会被判成功。2026-11-29 13:40 真机事故：复查 abort 后 on_error 走 通用-返回主页，任务记录被写成 result=succeeded（只标 suspicious），与「没找到卡不算成功」冲突 ⇒ 改成显式 task_fail。"
     }
 }

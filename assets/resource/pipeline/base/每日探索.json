@@ -442,19 +442,36 @@
             "param": {
                 "custom_action": "cost_guard",
                 "custom_action_param": {
-                    "roi": [150, 100, 980, 400],
-                    "allow": ["取消", "关闭"],
-                    "deny": ["粲晶", "星贸凭证", "¥", "$", "购买"],
-                    "unknown": "allow",
+                    "roi": [
+                        150,
+                        100,
+                        980,
+                        400
+                    ],
+                    "allow": [
+                        "取消",
+                        "关闭"
+                    ],
+                    "deny_first": true,
+                    "deny": [
+                        "粲晶",
+                        "星贸凭证",
+                        "¥",
+                        "$",
+                        "购买"
+                    ],
+                    "unknown": "deny",
                     "click_allow": true,
-                    "on_deny": ["每日探索_燃料补给_拒绝购买"],
+                    "on_deny": [
+                        "每日探索_购买弹窗留帧"
+                    ],
                     "reason": "燃料不足弹窗出现付费购买入口"
                 }
             }
         },
         "post_delay": 2000,
         "next": [
-            "进入首页"
+            "每日探索_回主界面"
         ],
         "$__mpe_code": {
             "position": {
@@ -463,17 +480,30 @@
             }
         }
     },
-    "每日探索_燃料补给_拒绝购买": {
+    "每日探索_购买弹窗留帧": {
         "recognition": "DirectHit",
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "task_fail",
-                "custom_action_param": {
-                    "reason": "燃料补给弹窗出现付费货币/购买入口，拒绝点击并明确失败"
-                }
-            }
-        }
+        "action": "Custom",
+        "custom_action": "ui_mask_snapshot",
+        "custom_action_param": {
+            "label": "explore_supply_cost_guard",
+            "reason": "每日探索购买弹窗费用闸拒绝，保留 OCR 异常现场"
+        },
+        "next": [
+            "每日探索_任务失败"
+        ],
+        "on_error": [
+            "每日探索_任务失败"
+        ]
+    },
+    "每日探索_任务失败": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "task_fail",
+        "custom_action_param": {
+            "reason": "每日探索购买弹窗命中付费入口或 OCR 未知，已留帧并明确失败（不点击危险按钮）"
+        },
+        "next": [],
+        "on_error": []
     },
     "每日探索_生命": {
         "recognition": {
@@ -982,5 +1012,71 @@
                 "y": 1340
             }
         }
+    },
+    "每日探索_资源前": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "resource_stats",
+        "custom_action_param": {
+            "task": "DailyExplore",
+            "phase": "before"
+        },
+        "next": [
+            "出击任务列表"
+        ],
+        "next_doc": "2026-12-06 路线B：每日探索专属入口资源快照（不污染共享的 出击任务列表）"
+    },
+    "每日探索_回主界面": {
+        "next": [
+            "每日探索_确认主界面读资源",
+            "[JumpBack]子任务_进入首页"
+        ],
+        "timeout": 60000,
+        "on_error": [
+            "重连网络"
+        ],
+        "next_doc": "2026-12-06 路线B：每日探索收尾回主界面后再拍 after"
+    },
+    "每日探索_确认主界面读资源": {
+        "recognition": "OCR",
+        "expected": [
+            "补给站"
+        ],
+        "roi": [
+            934,
+            582,
+            176,
+            127
+        ],
+        "pre_wait_freezes": {
+            "time": 1000,
+            "threshold": 0.95
+        },
+        "timeout": 15000,
+        "anchor": "主界面",
+        "action": "DoNothing",
+        "next": [
+            "每日探索_资源后"
+        ],
+        "on_error": [
+            "每日探索_资源后"
+        ],
+        "next_doc": "2026-12-06 路线B：确认回主界面后读资源；确认失败也尝试读一次，不阻断收尾"
+    },
+    "每日探索_资源后": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "resource_stats",
+        "custom_action_param": {
+            "task": "DailyExplore",
+            "phase": "after"
+        },
+        "next": [
+            "通用_回主界面并结束"
+        ],
+        "on_error": [
+            "通用_回主界面并结束"
+        ],
+        "next_doc": "2026-12-06 路线B：每日探索结束拍 after，随后交给通用收尾"
     }
 }

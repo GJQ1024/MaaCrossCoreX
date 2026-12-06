@@ -30,7 +30,8 @@ import doomsday_line  # noqa: F401  # 注册 doomsday_attempts / doomsday_team_p
 import number_lt  # noqa: F401  # 注册 number_lt 自定义识别
 import kagawa_page  # noqa: F401  # 注册 kagawa_page_swipe / kagawa_page_moved
 import alien_shop  # noqa: F401
-import alien_shop_marker  # noqa: F401  # 注册 alien_shop_check / alien_shop_mark（异星灰域周标记）  # 注册 alien_shop_item（异星灰域 名字+代币 双重核对）
+import alien_shop_marker  # noqa: F401  # 注册 alien_shop_week_done / alien_shop_mark（异星灰域周标记）
+import alien_shop_dispatch  # noqa: F401  # 注册 alien_shop_dispatch（异星灰域购买分派）/ alien_shop_dispatch_error
 import order_fetch  # noqa: F401  # 注册 取下一单、输入当前UID
 import infra_order  # noqa: F401  # 注册 好友订单库定位/切换复核与交付核验
 from infra_shift import InfraManualSwapAction, InfraShiftAction
@@ -46,16 +47,20 @@ from limited_trade import LimitedTradeRecognition, LimitedTradeSetupAction
 from mainstory_pipeline import MainStoryAction, MainStoryRecognition
 from jdc_select_character import JdcSelectCharacter
 from jdc_build_team import JdcBuildTeam
-from jdc_route_push import JdcRoutePush
+from jdc_route_push import JdcProgressSeed, JdcRoutePush
 from jdc_reset_state import JdcResetState
 from jdc_entries import JdcEntryConfig, JdcEntryDone, JdcNeedNextEntry, JdcTeamBack
+from lastwar_team import LastwarRestoreAction, LastwarTeamAction
+import lastwar_page  # noqa: F401  （导入即注册 lastwar_read_reward / verify_progress / decide / team_request / pick_difficulty）
 from weekly_run_counter import WeeklyRunCounterAction, WeeklyRunReached
 from task_memory import TaskMemoryCompleteAction, TaskMemoryGateAction
 from job_next import JobNextHintAction
 from resource_stats import ResourceStatsAction
+from shop_meta import ShopPageStatsAction
 from store_purchase import StorePurchaseAction
 from mail_claim import MailClaimAction, MailClaimGateAction
 from account_switch_action import AccountSwitchAction
+from diagnose_export import ExportDiagnosticsAction
 import log_archive
 
 
@@ -80,10 +85,13 @@ AgentServer.custom_recognition("mainstory_state")(MainStoryRecognition)
 AgentServer.custom_action("jdc_select_character")(JdcSelectCharacter)
 AgentServer.custom_action("jdc_build_team")(JdcBuildTeam)
 AgentServer.custom_action("jdc_route_push")(JdcRoutePush)
+AgentServer.custom_action("jdc_progress_seed")(JdcProgressSeed)
 AgentServer.custom_action("jdc_reset_state")(JdcResetState)
 AgentServer.custom_action("jdc_entry_config")(JdcEntryConfig)
 AgentServer.custom_action("jdc_entry_done")(JdcEntryDone)
 AgentServer.custom_action("jdc_team_back")(JdcTeamBack)
+AgentServer.custom_action("lastwar_team")(LastwarTeamAction)
+AgentServer.custom_action("lastwar_team_restore")(LastwarRestoreAction)
 AgentServer.custom_recognition("jdc_need_next_entry")(JdcNeedNextEntry)
 AgentServer.custom_action("weekly_run_count")(WeeklyRunCounterAction)
 AgentServer.custom_recognition("weekly_run_reached")(WeeklyRunReached)
@@ -91,12 +99,14 @@ AgentServer.custom_action("task_memory_gate")(TaskMemoryGateAction)
 AgentServer.custom_action("task_memory_complete")(TaskMemoryCompleteAction)
 AgentServer.custom_action("job_next_hint")(JobNextHintAction)
 AgentServer.custom_action("resource_stats")(ResourceStatsAction)
+AgentServer.custom_action("shop_page_stats")(ShopPageStatsAction)
 AgentServer.custom_action("store_purchase")(StorePurchaseAction)
 AgentServer.custom_action("mail_claim")(MailClaimAction)
 AgentServer.custom_action("mail_claim_gate")(MailClaimGateAction)
 AgentServer.custom_action("infra_shift")(InfraShiftAction)
 AgentServer.custom_action("infra_manual_swap")(InfraManualSwapAction)
 AgentServer.custom_action("account_switch")(AccountSwitchAction)
+AgentServer.custom_action("export_diagnostics")(ExportDiagnosticsAction)
 
 print(
     "[agent] custom actions ready: "

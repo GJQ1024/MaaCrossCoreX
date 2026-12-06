@@ -17,7 +17,7 @@
             "关闭游戏_并关闭模拟器",
             "关闭游戏_仅关闭游戏"
         ],
-        "next_doc": "停游后交棒给上游的可选收尾节点（interface 选项「关闭模拟器」控制）；包名按 B服 实机账号写死"
+        "next_doc": "停游后交棒给上游的可选收尾节点（interface 选项「关闭模拟器」控制）；包名由资源包 overlay 决定（`resource/official/pipeline/shutdown.json` 官服 / `resource/bilibili/pipeline/shutdown.json` B服），本文件里的 bilibili 只是 B服 兜底值"
     },
     "关闭游戏_并关闭模拟器": {
         "recognition": "DirectHit",

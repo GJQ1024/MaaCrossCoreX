@@ -29,9 +29,9 @@ from daily_stamina import (  # noqa: E402
 
 # 用户提供的关卡消耗表：关卡 -> {层数: 燃料}
 EXPECTED_TABLE = {
-    "技能磨砺": {1: 18, 2: 24, 3: 30, 4: 36},
-    "星币开采": {1: 10, 2: 15, 3: 20, 4: 25, 5: 30, 6: 35},
-    "技术解析": {1: 10, 2: 15, 3: 20, 4: 25, 5: 30, 6: 35},
+    "技能磨砺": {1: 18, 2: 24, 3: 30, 4: 36, 5: 42},
+    "星币开采": {1: 10, 2: 15, 3: 20, 4: 25, 5: 30, 6: 35, 7: 40},
+    "技术解析": {1: 10, 2: 15, 3: 20, 4: 25, 5: 30, 6: 35, 7: 40},
     "荒墟拾遗": {1: 15, 2: 20, 3: 25, 4: 30, 5: 35},
     "芯片本": {1: 18, 2: 24, 3: 30, 4: 36, 5: 42},
     "跃升本": {1: 18, 2: 36},
@@ -84,12 +84,14 @@ def test_every_stage_and_layer_matches_the_sheet():
 
 
 def test_default_layer_option_uses_the_highest_layer():
-    assert parse_layer(DEFAULT_LAYER_CASE, "技能磨砺") == 4
-    assert parse_layer(DEFAULT_LAYER_CASE, "星币开采") == 6
+    assert parse_layer(DEFAULT_LAYER_CASE, "技能磨砺") == 5
+    assert parse_layer(DEFAULT_LAYER_CASE, "星币开采") == 7
+    assert parse_layer(DEFAULT_LAYER_CASE, "技术解析") == 7
     assert parse_layer(DEFAULT_LAYER_CASE, "荒墟拾遗") == 5
     assert parse_layer(DEFAULT_LAYER_CASE, "芯片本") == 5
     assert parse_layer(DEFAULT_LAYER_CASE, "跃升本") == 2
-    assert fuel_per_sweep("星币开采（星币）", DEFAULT_LAYER_CASE) == 35
+    assert fuel_per_sweep("星币开采（星币）", DEFAULT_LAYER_CASE) == 40
+    assert fuel_per_sweep("技术解析（技术点）", DEFAULT_LAYER_CASE) == 40
 
 
 def test_unknown_layer_or_stage_returns_none():

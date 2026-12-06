@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import re
 import time
@@ -7,6 +8,11 @@ from typing import Optional
 
 from maa.custom_action import CustomAction
 from maa.context import Context
+
+import diag
+
+
+log = logging.getLogger("laa.jdc_select_character")
 
 
 # ============================================================
@@ -175,6 +181,10 @@ jdc_entry_until_empty = False
 
 jdc_entry_done = 0
 
+# P-225：连续「推关没进战」的次数。>= 3 就让 pipeline 去死循环中止节点收尾。
+# 进战/转编队时清零，所以它只在「一直推不动」时累积。
+jdc_push_fail_streak = 0
+
 JDC_MAX_FREE_ENTRIES = 3
 
 
@@ -342,9 +352,10 @@ def match_character_name(
 
         if real_name != raw:
 
-            print(
-                "[角斗场] OCR角色名标准化："
-                f"{raw} -> {real_name}"
+            log.info(
+                "[角斗场] OCR角色名标准化：%s -> %s",
+                raw,
+                real_name
             )
 
         return real_name
@@ -391,20 +402,22 @@ def match_character_name(
         best_score >= min_ratio
     ):
 
-        print(
-            "[角斗场] OCR角色名模糊匹配："
-            f"{raw} -> {best_name} "
-            f"(相似度 {best_score:.2f}，"
-            f"编辑 {best_ratio:.2f}，"
-            f"字形 {best_positional:.2f})"
+        log.info(
+            "[角斗场] OCR角色名模糊匹配：%s -> %s "
+            "(相似度 %.2f，编辑 %.2f，字形 %.2f)",
+            raw,
+            best_name,
+            best_score,
+            best_ratio,
+            best_positional
         )
 
         return best_name
 
-    print(
-        "[角斗场] OCR角色名无法匹配："
-        f"{raw} "
-        f"(最高相似度 {best_score:.2f})"
+    log.warning(
+        "[角斗场] OCR角色名无法匹配：%s (最高相似度 %.2f)",
+        raw,
+        best_score
     )
 
     return None
@@ -583,7 +596,11 @@ def save_jdc_state():
             jdc_entry_until_empty
         ),
 
-        "entry_done": jdc_entry_done
+        "entry_done": jdc_entry_done,
+
+        "push_fail_streak": (
+            jdc_push_fail_streak
+        )
     }
 
     temp_file = (
@@ -610,12 +627,12 @@ def save_jdc_state():
         JDC_STATE_FILE
     )
 
-    print(
-        "[角斗场] 状态已保存："
-        f"phase={jdc_phase} "
-        f"round={jdc_round} "
-        f"角色={len(jdc_preliminary)} "
-        f"stars={jdc_route_current_stars}"
+    log.info(
+        "[角斗场] 状态已保存：phase=%s round=%s 角色=%s stars=%s",
+        jdc_phase,
+        jdc_round,
+        len(jdc_preliminary),
+        jdc_route_current_stars
     )
 
 
@@ -645,11 +662,20 @@ def load_jdc_state():
     global jdc_entry_until_empty
     global jdc_entry_done
 
+    global jdc_push_fail_streak
+
     if not os.path.exists(
         JDC_STATE_FILE
     ):
 
-        print(
+        # §24 规则 2：早退原因三处可见。首次运行是正常路径、不是失败，
+        # 面板不出行（规则 3：一任务一条聚合告警），只落 stage + 文件日志。
+        diag.stage(
+            "角斗场·恢复状态",
+            "无历史状态",
+            result="skip"
+        )
+        log.info(
             "[角斗场] 无历史状态"
         )
 
@@ -805,38 +831,40 @@ def load_jdc_state():
             0
         )
 
-        print(
-            "[角斗场] 状态恢复成功："
-            f"phase={jdc_phase}"
-        )
-
-        print(
-            "[角斗场] 已获得角色："
-            +
-            str(
-                [
-                    c["name"]
-                    for c
-                    in jdc_preliminary
-                ]
+        jdc_push_fail_streak = int(
+            data.get(
+                "push_fail_streak",
+                0
             )
+            or
+            0
         )
 
-        print(
-            "[角斗场] 最终队伍："
-            +
-            str(
-                [
-                    c["name"]
-                    for c
-                    in jdc_final_team
-                ]
-            )
+        log.info(
+            "[角斗场] 状态恢复成功：phase=%s",
+            jdc_phase
         )
 
-        print(
-            "[角斗场] 路线："
-            +
+        log.info(
+            "[角斗场] 已获得角色：%s",
+            [
+                c["name"]
+                for c
+                in jdc_preliminary
+            ]
+        )
+
+        log.info(
+            "[角斗场] 最终队伍：%s",
+            [
+                c["name"]
+                for c
+                in jdc_final_team
+            ]
+        )
+
+        log.info(
+            "[角斗场] 路线：%s",
             " > ".join(
                 jdc_route_names
             )
@@ -846,10 +874,20 @@ def load_jdc_state():
 
     except Exception as e:
 
-        print(
-            "[角斗场] 状态恢复失败："
-            +
+        # §24：调用方按「无历史状态」降级继续，不是本轮失败 ⇒ warn 不是 err。
+        # expect 写的是「要成立的条件」，actual 写实测值，链路见 task_steps.jsonl。
+        diag.fail(
+            "角斗场·恢复状态",
+            actual=repr(e),
+            expect="state 文件可解析"
+        )
+        log.error(
+            "[角斗场] 状态恢复失败：%s",
             repr(e)
+        )
+        diag.notify(
+            "角斗场 状态恢复失败，本次按无历史状态继续：%s" % (repr(e),),
+            level="warn"
         )
 
         return False
@@ -880,6 +918,8 @@ def reset_jdc_state():
     global jdc_entry_count
     global jdc_entry_until_empty
     global jdc_entry_done
+
+    global jdc_push_fail_streak
 
     jdc_phase = (
         JDC_PHASE_SELECT
@@ -920,6 +960,8 @@ def reset_jdc_state():
 
     jdc_entry_done = 0
 
+    jdc_push_fail_streak = 0
+
     if os.path.exists(
         JDC_STATE_FILE
     ):
@@ -928,7 +970,7 @@ def reset_jdc_state():
             JDC_STATE_FILE
         )
 
-    print(
+    log.info(
         "[角斗场] 状态已重置"
     )
 
@@ -955,7 +997,18 @@ def set_entry_config(
             0
         )
 
-    except Exception:
+    except Exception as e:
+
+        # §24 规则 2 补充：原实现静默吞掉非法入场次数，用户配错时无任何可见
+        # 信息；补日志 + 面板各一行，仍按 0 处理（控制流不变）。
+        log.warning(
+            "[角斗场] 入场次数解析失败，按 0 处理：%s",
+            repr(e)
+        )
+        diag.notify(
+            "角斗场 入场次数解析失败，本次按 0 处理（详情见 agent 日志）：%s" % (repr(e),),
+            level="warn"
+        )
 
         count = 0
 
@@ -986,9 +1039,9 @@ def set_entry_config(
             f"指定 {count if count > 0 else 1} 次"
         )
 
-    print(
-        "[角斗场] 入场配置："
-        + mode
+    log.info(
+        "[角斗场] 入场配置：%s",
+        mode
     )
 
 
@@ -1051,7 +1104,7 @@ def reset_run_progress():
 
     jdc_route_history = []
 
-    print(
+    log.info(
         "[角斗场] 单次入场进度已清空（回合/角色池/路线重置，入场次数保留）"
     )
 
@@ -1067,17 +1120,15 @@ def record_entry_done():
 
     save_jdc_state()
 
-    print(
-        "[角斗场] 已完成入场次数："
-        f"{jdc_entry_done}"
-        f"（上限："
-        + (
+    log.info(
+        "[角斗场] 已完成入场次数：%s（上限：%s）",
+        jdc_entry_done,
+        (
             str(JDC_MAX_FREE_ENTRIES)
             if jdc_entry_until_empty
             else
             str(jdc_entry_count if jdc_entry_count > 0 else 1)
         )
-        + "）"
     )
 
     return jdc_entry_done
@@ -1088,9 +1139,15 @@ def need_next_entry():
 
     if jdc_entry_done >= JDC_MAX_FREE_ENTRIES:
 
-        print(
-            "[角斗场] 已达到免费次数上限"
-            f" {JDC_MAX_FREE_ENTRIES}，不再入场"
+        # §24 规则 2：跳过不是失败；面板那一行由调用方（jdc_entries）聚合。
+        diag.stage(
+            "角斗场·入场次数",
+            "已达到免费次数上限%s，不再入场" % (JDC_MAX_FREE_ENTRIES,),
+            result="skip"
+        )
+        log.info(
+            "[角斗场] 已达到免费次数上限 %s，不再入场",
+            JDC_MAX_FREE_ENTRIES
         )
 
         return False
@@ -1874,10 +1931,18 @@ def read_selected_count(
         m = JDC_TITLE_COUNT_RE.search(text)
 
         if m:
-            print(f"[角斗场] 标题读数：{text!r} -> {m.group(1)}/{m.group(2)}")
+            log.info(
+                "[角斗场] 标题读数：%r -> %s/%s",
+                text,
+                m.group(1),
+                m.group(2)
+            )
             return int(m.group(1)), int(m.group(2))
 
-    print(f"[角斗场] 标题读数：未读到 N/M（原始={texts!r}）")
+    log.warning(
+        "[角斗场] 标题读数：未读到 N/M（原始=%r）",
+        texts
+    )
     return None
 
 
@@ -1947,7 +2012,15 @@ def ocr_text_candidates(
                 TypeError,
                 ValueError,
                 IndexError
-            ):
+            ) as e:
+
+                # §24 规则 2 补充：原实现静默丢弃候选的槽位归属（下游只剩窄
+                # ROI 兜底，面板完全看不见）；补一行文件日志，控制流不变。
+                log.warning(
+                    "[角斗场] OCR候选框坐标不可用，槽位归属置空：%s box=%r",
+                    repr(e),
+                    box
+                )
                 center_x = None
 
         results.append(
@@ -2055,11 +2128,300 @@ def resolve_character_names(
                 continue
             if match_character_name(wide_text) is None:
                 continue
-            print(f"[角斗场] 宽 ROI 补识别 槽位{index}：{wide_text!r}")
+            log.info(
+                "[角斗场] 宽 ROI 补识别 槽位%s：%r",
+                index,
+                wide_text
+            )
             raw_names[index] = wide_text
             break
 
     return raw_names
+
+
+
+
+# ============================================================
+# P-230：回主页（失败收尾 / 进入配置前置页守卫）
+#
+# 实机 1.0.6 的三帧（2026-11-27 22:59:44 / 23:00:26 / 23:01:22）证明：
+# 编队失败后界面会停在地图页 + 关卡详情面板，而管道下一个节点是「首页_出击」，
+# 于是只会在错页上干等 20s 后 reco_timeout。下面三个前置页的识别框与手势点
+# 全部取自这三帧与 23:00:54 的关闭动作（点 (640,400) 成功关掉结算页），
+# 认不到就停手（fail-closed），绝不盲点。
+# ============================================================
+
+JDC_HOME_RECOG = "首页_出击"
+
+JDC_HOME_MAX_ROUNDS = 6
+
+JDC_HOME_CLICK_SETTLE = 1.2
+
+# (id, 中文名, 页内锚文字, 识别框, 手势点)
+JDC_FRONT_PAGES = (
+    (
+        "battle_result",
+        "战斗结算页",
+        ("战斗胜利", "战斗失败", "行动结束"),
+        (20, 30, 760, 140),
+        (640, 400)
+    ),
+    (
+        "card_detail",
+        "关卡详情面板",
+        ("关卡目标", "通关条件"),
+        (860, 150, 420, 320),
+        (1075, 650)
+    ),
+    (
+        "map",
+        "随机模式地图页",
+        ("随机模式",),
+        (20, 150, 200, 450),
+        (75, 45)
+    )
+)
+
+
+def detect_front_page(
+    context,
+    image
+):
+    """返回当前画面命中的前置页 dict（id/label/point/anchor），认不到返回 None。
+
+    只认三个实机帧标定过的页；命不中一律 None，调用方据此停手。
+    """
+
+    for page_id, label, anchors, roi, point in JDC_FRONT_PAGES:
+
+        try:
+
+            texts = _ocr_page_texts(
+                context,
+                image,
+                roi
+            )
+
+        except Exception as e:
+
+            log.warning(
+                "[角斗场] 前置页 OCR 失败（%s）：%s",
+                label,
+                repr(e)
+            )
+
+            continue
+
+        for anchor in anchors:
+
+            for text in texts:
+
+                if anchor in text:
+
+                    return {
+                        "id": page_id,
+                        "label": label,
+                        "anchor": anchor,
+                        "point": tuple(point),
+                        "texts": texts
+                    }
+
+    return None
+
+
+def escape_to_home(
+    context,
+    reason="",
+    max_rounds=JDC_HOME_MAX_ROUNDS
+):
+    """把界面带回主页；只点认得到的三个前置页，认不到就停手（fail-closed）。
+
+    返回 True 表示「已确认在主页」（首页_出击 命中）。
+    """
+
+    for round_index in range(1, max_rounds + 1):
+
+        try:
+
+            image = (
+                context.tasker.controller.post_screencap().wait().get()
+            )
+
+        except Exception as e:
+
+            log.warning(
+                "[角斗场] 回主页：截图异常（%s）：%s",
+                reason,
+                repr(e)
+            )
+
+            return False
+
+        if image is None:
+
+            log.warning(
+                "[角斗场] 回主页：截图失败（%s），停止",
+                reason
+            )
+
+            return False
+
+        try:
+
+            detail = context.run_recognition(
+                JDC_HOME_RECOG,
+                image
+            )
+
+        except Exception as e:
+
+            log.warning(
+                "[角斗场] 回主页：主页识别异常（%s）：%s",
+                reason,
+                repr(e)
+            )
+
+            detail = None
+
+        if detail is not None and getattr(
+            detail,
+            "hit",
+            False
+        ):
+
+            log.info(
+                "[角斗场] 回主页：第%s轮已在主页（%s）",
+                round_index,
+                reason
+            )
+
+            return True
+
+        scene = detect_front_page(
+            context,
+            image
+        )
+
+        if scene is None:
+
+            log.warning(
+                "[角斗场] 回主页：第%s轮三个前置页都没认到（%s），"
+                "停手不盲点；最后读到：%s",
+                round_index,
+                reason,
+                _probe_all_pages(context, image)
+            )
+
+            return False
+
+        log.info(
+            "[角斗场] 回主页：第%s轮识别到%s（锚「%s」），点 %s（%s）",
+            round_index,
+            scene["label"],
+            scene["anchor"],
+            scene["point"],
+            reason
+        )
+
+        context.tasker.controller.post_click(
+            scene["point"][0],
+            scene["point"][1]
+        ).wait()
+
+        time.sleep(
+            JDC_HOME_CLICK_SETTLE
+        )
+
+    log.warning(
+        "[角斗场] 回主页：%s 轮内没回到主页（%s），停手",
+        max_rounds,
+        reason
+    )
+
+    return False
+
+
+def _ocr_page_texts(
+    context,
+    image,
+    roi
+):
+    """取一个框内的 OCR 文本列表。
+
+    ocr_text_candidates 返回 (text, center_x) 二元组（老实现也返回 dict），
+    这里两种形状都吞下来，只留非空文本。
+    """
+
+    texts = []
+
+    for item in ocr_text_candidates(
+        context,
+        image,
+        list(roi)
+    ):
+
+        if isinstance(
+            item,
+            dict
+        ):
+
+            text = item.get(
+                "text",
+                ""
+            )
+
+        elif isinstance(
+            item,
+            (list, tuple)
+        ) and item:
+
+            text = item[0]
+
+        else:
+
+            text = ""
+
+        text = str(
+            text
+            or ""
+        ).strip()
+
+        if text:
+
+            texts.append(
+                text
+            )
+
+    return texts
+
+
+def _probe_all_pages(
+    context,
+    image
+):
+    """日志用：把三个前置页各自的 OCR 文本拼成一行，方便定位停在哪一页。"""
+
+    report = []
+
+    for page_id, label, anchors, roi, point in JDC_FRONT_PAGES:
+
+        try:
+
+            texts = _ocr_page_texts(
+                context,
+                image,
+                roi
+            )
+
+        except Exception:
+
+            texts = []
+
+        report.append(
+            "%s=%s" % (label, texts or "空")
+        )
+
+    return "；".join(report)
 
 
 def rect_center(
@@ -2097,14 +2459,13 @@ class JdcSelectCharacter(
 
         try:
 
-            print("")
-            print(
-                "========================================"
-            )
-
-            print(
-                "[角斗场] "
+            # §24：阶段进出进 task_steps.jsonl + stderr 摘要，面板不出行。
+            diag.stage(
+                "角斗场·选角",
                 "jdc_select_character 开始"
+            )
+            log.info(
+                "[角斗场] jdc_select_character 开始"
             )
 
             # =================================================
@@ -2146,17 +2507,24 @@ class JdcSelectCharacter(
 
                 if selected_count >= capacity:
 
-                    print(
-                        "[角斗场] 队伍已选满 "
-                        f"（{selected_count}/{capacity}），"
-                        "本页不是三选一，跳过选角"
+                    # §24 规则 2：跳过不是失败，面板不出行（下游编队入口继续）。
+                    diag.stage(
+                        "角斗场·选角",
+                        "队伍已选满 %s/%s，本页不是三选一，跳过选角" % (selected_count, capacity),
+                        result="skip"
+                    )
+                    log.info(
+                        "[角斗场] 队伍已选满（%s/%s），本页不是三选一，跳过选角",
+                        selected_count,
+                        capacity
                     )
 
                     return True
 
-                print(
-                    "[角斗场] 队伍未满 "
-                    f"（{selected_count}/{capacity}），按候选页处理"
+                log.info(
+                    "[角斗场] 队伍未满（%s/%s），按候选页处理",
+                    selected_count,
+                    capacity
                 )
 
             # 2026-11-09 02:12:50 实机证据：右侧角色名「乌琳」被 OCR 读成「坏」，
@@ -2174,12 +2542,9 @@ class JdcSelectCharacter(
                     param
                 )
 
-                print(
-                    "[角斗场] OCR原始结果："
-                    +
-                    str(
-                        raw_names
-                    )
+                log.info(
+                    "[角斗场] OCR原始结果：%s",
+                    raw_names
                 )
 
                 names = []
@@ -2199,9 +2564,9 @@ class JdcSelectCharacter(
 
                     if matched is None:
 
-                        print(
-                            "[角斗场] "
-                            f"角色无法匹配：{raw}"
+                        log.warning(
+                            "[角斗场] 角色无法匹配：%s",
+                            raw
                         )
 
                         unresolved = True
@@ -2213,10 +2578,9 @@ class JdcSelectCharacter(
                 if not unresolved:
                     break
 
-                print(
-                    "[角斗场] "
-                    f"第{attempt + 1}次角色名未全部匹配，"
-                    "重新截图识别"
+                log.warning(
+                    "[角斗场] 第%s次角色名未全部匹配，重新截图识别",
+                    attempt + 1
                 )
 
                 time.sleep(
@@ -2234,9 +2598,18 @@ class JdcSelectCharacter(
 
             if unresolved:
 
-                print(
-                    "[角斗场] "
-                    "角色名连续 3 次未全部匹配，失败"
+                # §24：返回 False 之前必须 diag.fail；面板一行是用户唯一可见的出口。
+                diag.fail(
+                    "角斗场·选角",
+                    actual="角色名连续 3 次未全部匹配",
+                    expect="3 张卡的名字都能对上角色表"
+                )
+                log.error(
+                    "[角斗场] 角色名连续 3 次未全部匹配，失败"
+                )
+                diag.notify(
+                    "角斗场 选角失败：角色名连续 3 次未全部匹配（详情见 agent 日志）",
+                    level="err"
                 )
 
                 return False
@@ -2249,9 +2622,19 @@ class JdcSelectCharacter(
 
             if result is None:
 
-                print(
-                    "[角斗场] "
-                    "没有有效角色可选"
+                # §24：返回 False 之前必须 diag.fail；面板一行是用户唯一可见的出口。
+                diag.fail(
+                    "角斗场·选角",
+                    actual="三张候选卡都选不出：%s" % (names,),
+                    expect="三张候选卡里至少有一张能选"
+                )
+                log.error(
+                    "[角斗场] 没有有效角色可选：%s",
+                    names
+                )
+                diag.notify(
+                    "角斗场 选角失败：没有有效角色可选（详情见 agent 日志）",
+                    level="err"
                 )
 
                 return False
@@ -2282,24 +2665,25 @@ class JdcSelectCharacter(
                 )
             )
 
-            print(
-                f"[角斗场] 第{jdc_round + 1}次选角："
-                f"{names}"
+            log.info(
+                "[角斗场] 第%s次选角：%s",
+                jdc_round + 1,
+                names
             )
 
-            print(
-                "[角斗场] 选择："
-                f"{result['selectedName']}"
+            log.info(
+                "[角斗场] 选择：%s",
+                result["selectedName"]
             )
 
-            print(
-                "[角斗场] 评分："
-                f"{result['score']:.1f}"
+            log.info(
+                "[角斗场] 评分：%.1f",
+                result["score"]
             )
 
-            print(
-                "[角斗场] 原因："
-                f"{result['reason']}"
+            log.info(
+                "[角斗场] 原因：%s",
+                result["reason"]
             )
 
             context.tasker.controller.post_click(
@@ -2334,31 +2718,38 @@ class JdcSelectCharacter(
 
             save_jdc_state()
 
-            print(
-                "[角斗场] 当前累计角色："
-                +
-                str(
-                    [
-                        c["name"]
-                        for c
-                        in jdc_preliminary
-                    ]
-                )
+            log.info(
+                "[角斗场] 当前累计角色：%s",
+                [
+                    c["name"]
+                    for c
+                    in jdc_preliminary
+                ]
             )
 
-            print(
-                "========================================"
+            # 与开头的 diag.stage 配对：一次三选一在 task_steps.jsonl 里可追溯。
+            diag.done(
+                "角斗场·选角",
+                "第%s次选角完成：%s" % (jdc_round, result["selectedName"])
             )
 
             return True
 
         except Exception as e:
 
-            print(
-                "[角斗场] "
-                "jdc_select_character异常："
-                +
+            # §24：返回 False 之前必须 diag.fail；面板一行是用户唯一可见的出口。
+            diag.fail(
+                "角斗场·选角",
+                actual=repr(e),
+                expect="jdc_select_character 不抛异常"
+            )
+            log.error(
+                "[角斗场] jdc_select_character异常：%s",
                 repr(e)
+            )
+            diag.notify(
+                "角斗场 选角异常：%s" % (repr(e),),
+                level="err"
             )
 
             return False

@@ -67,7 +67,7 @@
             "type": "TemplateMatch",
             "param": {
                 "roi": [1094, 539, 176, 175],
-                "template": "StartUp/chuji.png"
+                "template": "StartUp/chuji_core.png"
             }
         },
         "action": {
@@ -128,24 +128,52 @@
             }
         },
         "action": "DoNothing",
-        "next": ["阀限禁区_右滑"],
-        "next_doc": "首屏锚点存在 → 说明还没看到阀限禁区卡，需慢速大幅左滑。"
+        "next": ["阀限禁区_列表归位"],
+        "next_doc": "首屏锚点存在 → 当前屏没有阀限禁区卡。活动探索是水平轮播，卡的实际位置会被别的任务（如 香川大典）滚动改变，所以先去列表左端归位，再从最左端朝右逐屏扫（P-234）。"
+    },
+    "阀限禁区_列表归位": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "ui_swipe",
+        "custom_action_param": { "preset": "slow_right_rewind" },
+        "post_delay": 800,
+        "next": ["阀限禁区_判据二次"],
+        "on_error": ["阀限禁区_扫描无果退出"],
+        "next_doc": "手指向右拖（露出左侧内容）把轮播拖回列表最左端：ui_common.SWIPE_PRESETS.slow_right_rewind（200,435→1100,430，900ms，最多 5 次，连续两帧 diff < SWIPE_STABLE_THRESHOLD 即停）。到左端后阀限禁区卡就在视口内（实帧 210600-405：卡名 x≈794）。归位动作本身出问题 → 明确出口，不许裸超时。"
     },
     "阀限禁区_右滑": {
         "recognition": "DirectHit",
         "action": "Custom",
         "custom_action": "ui_swipe",
-        "custom_action_param": { "preset": "slow_left" },
+        "custom_action_param": { "preset": "slow_left_verified" },
         "post_delay": 800,
         "next": ["阀限禁区_判据二次"],
-        "next_doc": "活动卡慢速大幅左滑（ui_common.SWIPE_PRESETS.slow_left：1100,430→200,435，900ms）；坐标只在 ui_common 存一份。"
+        "on_error": ["阀限禁区_扫描无果退出"],
+        "next_doc": "活动卡慢速大幅左滑（ui_common.SWIPE_PRESETS.slow_left_verified：1100,430→200,435，900ms + require_move）。手势被吞/起点落留白时 frame_diff < SWIPE_MOVE_THRESHOLD=6.0 会判「滑动无效」并 return False → on_error 落明确出口，不再静默通过（P-234 顺手补的 P-144 同款洞）。"
     },
     "阀限禁区_判据二次": {
         "recognition": "DirectHit",
         "action": "DoNothing",
         "timeout": 8000,
-        "next": ["阀限禁区_卡片", "阀限禁区_无进度退出"],
-        "next_doc": "滑到下一屏后再找卡；仍没有则无进度退出。"
+        "next": ["阀限禁区_卡片", "阀限禁区_扫描闸"],
+        "on_error": ["阀限禁区_扫描无果退出"],
+        "next_doc": "每滑一屏都重新找卡；这一屏没有就进计数闸决定还能不能再滑。扫描闸预算用尽后本节点 next 只剩卡片（miss）→ 8s 超时 → on_error 落明确出口。"
+    },
+    "阀限禁区_扫描闸": {
+        "recognition": "DirectHit",
+        "action": "DoNothing",
+        "max_hit": 4,
+        "next": ["阀限禁区_右滑"],
+        "on_error": ["阀限禁区_扫描无果退出"],
+        "next_doc": "扫描预算闸：归位后再朝右最多扫 4 屏（4x≈900px 覆盖约 14 张卡位）。max_hit 用尽后本节点不再命中 → 判据二次 超时 → 扫描无果退出。终止条件写在这里，不许无上限自环。"
+    },
+    "阀限禁区_扫描无果退出": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "task_skip",
+        "custom_action_param": { "reason": "阀限禁区：活动探索列表已归位到左端并最多扫 4 屏仍未找到活动卡，本次不执行（不写完成记录，下次队列重试）" },
+        "next": ["阀限禁区_无进度退出"],
+        "next_doc": "空转必须留可读痕迹：task_skip 会在 agent 日志里 log.warning 出这句原因（全仓唯一的「只留痕不致失败」动作），再走既有 无进度退出 回主页。"
     },
     "阀限禁区_页判据": {
         "recognition": "DirectHit",
@@ -168,8 +196,8 @@
         "custom_recognition": "doomsday_attempts",
         "custom_recognition_param": { "roi": [960, 632, 140, 45], "want": "zero", "label": "阀限禁区" },
         "action": "DoNothing",
-        "next": ["阀限禁区_次数用完完成"],
-        "next_doc": "次数 0/3 命中：不战斗、不买次数（玩法说明写「消耗完毕后可购买」，本任务一律不买）。"
+        "next": ["阀限禁区_次数用完留痕"],
+        "next_doc": "次数 0/3 命中：不战斗、不买次数（玩法说明写「消耗完毕后可购买」，本任务一律不买）。先过留痕节点再写完成记录。"
     },
     "阀限禁区_活动已结束": {
         "recognition": {
@@ -300,9 +328,11 @@
             }
         },
         "timeout": 5000,
-        "action": "Custom",
-        "custom_action": "ui_confirm_cancel",
-        "custom_action_param": {},
+        "action": {
+            "type": "Custom",
+            "custom_action": "ui_confirm_cancel",
+            "custom_action_param": {}
+        },
         "next": ["阀限禁区_仓满留帧"],
         "on_error": ["阀限禁区_仓满留帧"],
         "next_doc": "2026-11-09 实测：芯片仓满时点「开始行动」会弹「芯片仓已满，是否进行清理？取消/确定」，点取消后留在编队页、战斗不开始。清理会销毁芯片，绝不点确定；一律取消并留帧失败。"
@@ -393,14 +423,14 @@
         "action": {
             "type": "Custom",
             "param": {
-                "custom_action": "smart_back",
-                "custom_action_param": {}
+                "custom_action": "ui_mask_close",
+                "custom_action_param": {"preset": "battle_result"}
             }
         },
         "post_delay": 1500,
         "next": ["阀限禁区_页判据"],
         "on_error": ["阀限禁区_无进度退出"],
-        "next_doc": "结算退出用 BACK（实测有效；未验证中央空白点击，所以不抄末日战线的 (640,400)）。退出后回详情页复判次数，继续下一把或收尾。"
+        "next_doc": "使用 battle_result 遮罩预设点击结算页关闭区 (640,400)，并复核结算页消失；失败走无进度退出。成功后回详情页复判次数，继续下一把或收尾。"
     },
     "阀限禁区_战后已回页": {
         "recognition": {
@@ -484,6 +514,14 @@
         "on_error": ["阀限禁区_无进度退出"],
         "next_doc": "撤退结算页：BACK 退出后不重进战斗，避免超时循环。"
     },
+    "阀限禁区_次数用完留痕": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "task_skip",
+        "custom_action_param": { "reason": "阀限禁区：次数 0/3，本轮换周期 3 次机会已用完，本次不执行（只写完成记录）" },
+        "next": ["阀限禁区_次数用完完成"],
+        "next_doc": "「什么都没干」也要能一眼看出原因：task_skip 在 agent 日志留一句，再走既有的写完成记录 → 回主页。"
+    },
     "阀限禁区_次数用完完成": {
         "recognition": "DirectHit",
         "action": "Custom",
@@ -497,6 +535,6 @@
         "action": "DoNothing",
         "max_hit": 3,
         "next": ["通用-返回主页", "[JumpBack]子任务_点击返回", "阀限禁区_无进度退出"],
-        "next_doc": "卡片不在当前屏/活动未开放/战斗失败/仓满取消：不写完成记录，下次队列继续尝试。最多 3 轮。"
+        "next_doc": "扫描 4 屏无果/活动未开放/战斗失败/仓满取消：不写完成记录，下次队列继续尝试。最多 3 轮（限的是本节点自环，不是滑动次数；滑动预算见 扫描闸 max_hit=4 与 slow_right_rewind repeat=5）。"
     }
 }

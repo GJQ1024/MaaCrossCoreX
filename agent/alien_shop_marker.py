@@ -11,6 +11,11 @@
   alien_shop_mark      —— 自定义动作。购买成功 / 售罄 时把商品记入本周
   alien_shop_reset     —— 自定义动作。手动清空标记（调试用）
 
+2026-11-24 P-191：翻页改由 alien_shop_dispatch 在代码里决定方向与次数，
+原先的 alien_shop_has_missing / alien_shop_has_actionable_missing 两个翻页闸门
+连同页面签名停滞判定一并删除（签名只比文字集合、受 OCR 抖动影响，实机停在最左端
+仍连续右滑 4 次）。
+
 注意：MCC 调 agent 时 print 不进 MFA 日志，所以日志落文件（与 alien_shop.py 一致）。
 """
 
@@ -25,6 +30,8 @@ from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
 
+import diag
+
 _ROOT = Path(__file__).resolve().parent.parent
 LOG_FILE = _ROOT / "logs" / "alien_shop_week.log"
 
@@ -32,23 +39,80 @@ LOG_FILE = _ROOT / "logs" / "alien_shop_week.log"
 # MaaFW 里 box=None 会被当作「未命中」，所以不能回 None；也绝不回 (0,0,0,0)
 # （否则一旦被误接到 Click 就点左上角）。这里回异星灰域页底部空白栏
 # （刷新剩余时间右侧、? 按钮左侧）的中性小框：调用方必须是
-# DoNothing / 固定坐标 Swipe，禁止用它的框做点击。
+# DoNothing / 只用它的命中与否，禁止用它的框做点击。
 STATE_BOX = (561, 689, 2, 2)
 
-# 分派列表里的 12 件商品（与 pipeline 节点名一一对应）
-# 连续多少次判定"仍有未确定项"后就放弃回滑（防止找不到的商品导致无限滑动）
-GIVE_UP_AFTER = 5
-_MISSING_TRIES = {}
 _PENDING_PURCHASES = {}
 
+# 「数据协议」是唯一的分档商品：两档同名、只能靠单价区分。
+# 无限池单价 30（无「剩余」）、有限池单价 10（带「剩余」）——2026-11-24 P-169 取证帧
+# 里同屏出现「数据协议 剩余20 =10」与「数据协议 剩余20 =30」，故两档都必须可买。
+DATA_PROTOCOL = "数据协议"
+DATA_PROTOCOL_TIERS = (10, 30)
+TIERED_ITEMS = {DATA_PROTOCOL: DATA_PROTOCOL_TIERS}
+
+# interface「异星灰域_购买物品选择」的 case 顺序（与 pipeline 节点一一对应）。
+# 分档商品按档位拆成独立 case：勾 10 档不会连带标记 30 档完成。
 ALL_ITEMS = [
     "传说星尘券", "构建蓝图", "赤狼星源", "破碎程式x50", "稀有礼物箱",
     "家具币x10", "装饰券x5", "总队长星源", "罕见星尘券x20", "高纯硅化剂",
-    "进化之息", "数据协议",
+    "进化之息", "数据协议（10）", "数据协议（30）",
 ]
 
-# 勾选项「异星灰域_购买物品选择」的 case 顺序（与 interface.json 一致）
+# case 名 -> (商品真名, 档位单价)；非分档商品的档位为 None
+CASE_TIERS = {
+    "数据协议（10）": (DATA_PROTOCOL, 10),
+    "数据协议（30）": (DATA_PROTOCOL, 30),
+}
+
+# case 名 -> pipeline 节点后缀（10 档沿用原节点名，30 档加 _30）
+CASE_NODE_SUFFIX = {
+    "数据协议（10）": "数据协议",
+    "数据协议（30）": "数据协议_30",
+}
+
 OPTION_CASES = ALL_ITEMS
+
+
+def case_tier(case_name):
+    """case 名 -> (商品真名, 档位单价)；非分档商品档位为 None。"""
+    return CASE_TIERS.get(str(case_name), (str(case_name), None))
+
+
+def node_suffix(case_name):
+    """case 名 -> pipeline 节点后缀（interface 的 pipeline_override 靠它对上节点）。"""
+    return CASE_NODE_SUFFIX.get(str(case_name), str(case_name))
+
+
+def valid_tier(value):
+    """档位参数 -> int；非法（缺省/非 10、30）返回 None（调用方必须 fail-closed）。"""
+    try:
+        number = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return number if number in DATA_PROTOCOL_TIERS else None
+
+
+def done_key(item, price=None):
+    """本周完成项的键：分档商品「名@档位」，其它商品沿用名字（旧存档格式）。"""
+    if item in TIERED_ITEMS:
+        return "%s@%s" % (item, int(price))
+    return str(item)
+
+
+def parse_done_key(key):
+    """完成键 -> (商品真名, 档位)。旧存档只存名字：分档商品视为 10 档（P-169 迁移）。"""
+    name, _, tier = str(key).partition("@")
+    if name not in TIERED_ITEMS:
+        return name, None
+    if tier:
+        parsed = valid_tier(tier)
+        if parsed is not None:
+            return name, parsed
+    return name, TIERED_ITEMS[name][0]
+
+
+ITEM_NAMES = tuple(dict.fromkeys(case_tier(case)[0] for case in ALL_ITEMS))
 
 
 def log(message):
@@ -119,12 +183,21 @@ def marker_file():
     return _ROOT / "config" / ("alien_shop_week_%s.json" % digest)
 
 
+def migrate_done(entries):
+    """把 done 列表归一化成 (item, price) 键；旧的纯名字视为 10 档（P-169 迁移）。"""
+    if not isinstance(entries, list):
+        return []
+    return list(dict.fromkeys(done_key(*parse_done_key(entry)) for entry in entries))
+
+
 def load_marker():
     path = marker_file()
     try:
         if path.exists():
             data = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(data, dict):
+                if "done" in data:
+                    data["done"] = migrate_done(data.get("done"))
                 return data
     except Exception as exc:
         log("标记读取失败（按未完成处理）：%s" % exc)
@@ -152,7 +225,8 @@ def selected_items():
 
     该选项是 checkbox 多选，值存在 selected_cases（case 名字列表）里，形如：
         {"name": "异星灰域_购买物品选择", "index": 0,
-         "selected_cases": ["传说星尘券", "构建蓝图", "数据协议"]}
+         "selected_cases": ["传说星尘券", "构建蓝图", "数据协议（10）"]}
+    分档商品（数据协议）的 case 名带档位，「（10）」与「（30）」互不连带。
     注意：没有 selected_cases 键时按【全部商品】保守判定；
           有该键但为空列表，表示用户一件都没勾 -> 返回空列表（无事可做）。
     """
@@ -178,7 +252,7 @@ def selected_items():
 
 
 def actionable_missing(argv):
-    """本周尚未完成、且本次运行没有因余额不足而暂缓的商品。"""
+    """本周尚未完成、且本次运行没有因余额不足而暂缓的【case】（分档商品带档位）。"""
     marker = load_marker()
     done = set(marker.get("done") or []) if marker.get("week") == current_week() else set()
     try:
@@ -186,7 +260,13 @@ def actionable_missing(argv):
         deferred = deferred_items(_task_id(argv))
     except Exception:
         deferred = set()
-    return [item for item in selected_items() if item not in done and item not in deferred]
+    missing = []
+    for case in selected_items():
+        item, price = case_tier(case)
+        if done_key(item, price) in done or item in deferred:
+            continue
+        missing.append(case)
+    return missing
 
 
 @AgentServer.custom_recognition("alien_shop_week_done")
@@ -209,7 +289,7 @@ class AlienShopWeekDone(CustomRecognition):
 
         items = selected_items()
         done = set(marker.get("done") or [])
-        missing = [i for i in items if i not in done]
+        missing = [i for i in items if done_key(*case_tier(i)) not in done]
 
         if not missing:
             log("本周（%s）勾选项已全部完成 -> 跳过任务：%s" % (week, "、".join(items)))
@@ -221,92 +301,61 @@ class AlienShopWeekDone(CustomRecognition):
         return None
 
 
-@AgentServer.custom_recognition("alien_shop_has_missing")
-class AlienShopHasMissing(CustomRecognition):
-    """是否还有【未确定状态】的勾选商品（既没买成、也没确认售罄）。
-
-    用于"右滑回上页"：当前页扫完没有新进展，但还有未确定项时，
-    说明它可能在前面某一页 —— 反向滑回去继续找。
-    全部已确定（或勾选项为空）时不命中，避免无意义地来回滑动。
-    """
-
-    def analyze(self, context, argv):
-        marker = load_marker()
-        if marker.get("week") != current_week():
-            return None
-        missing = actionable_missing(argv)
-        if not missing:
-            _MISSING_TRIES.pop(_task_id(argv), None)
-            return None
-
-        key = "|".join(missing)
-        task_id = _task_id(argv)
-        state = _MISSING_TRIES.setdefault(task_id, {"key": None, "count": 0})
-        if state.get("key") == key:
-            state["count"] += 1
-        else:
-            state.update({"key": key, "count": 1})
-
-        if state["count"] > GIVE_UP_AFTER:
-            log("未确定商品 %s 已回滑查找 %d 次仍未找到 -> 放弃，交给后续节点"
-                % ("、".join(missing), state["count"] - 1))
-            return None
-
-        log("仍有未确定商品 %d 件（%s）-> 回上一页查找（第 %d 次）"
-            % (len(missing), "、".join(missing), state["count"]))
-        return CustomRecognition.AnalyzeResult(
-            box=STATE_BOX, detail={"missing": missing, "try": state["count"]}
-        )
-
-
-@AgentServer.custom_recognition("alien_shop_has_actionable_missing")
-class AlienShopHasActionableMissing(CustomRecognition):
-    """翻到后续页面前的无计数闸门；余额不足的商品不再触发无意义滑动。"""
-
-    def analyze(self, context, argv):
-        missing = actionable_missing(argv)
-        if not missing:
-            return None
-        return CustomRecognition.AnalyzeResult(
-            box=STATE_BOX, detail={"missing": missing}
-        )
-
-
 @AgentServer.custom_action("alien_shop_mark")
 class AlienShopMark(CustomAction):
-    """购买成功 / 售罄时调用：把商品记入本周。custom_action_param = {"item": "商品名"}"""
+    """购买成功 / 售罄时调用：把商品记入本周。
+
+    custom_action_param = {"item": "商品名", "price": "10"}；分档商品（数据协议）
+    必须带档位，缺档位/档位非 10、30 一律不落标记（fail-closed，不猜档位）。
+    """
 
     def run(self, context, argv) -> bool:
         item = None
+        price = None
         try:
             param = json.loads(getattr(argv, "custom_action_param", "") or "{}")
             item = param.get("item") or param.get("name")
+            price = param.get("price")
         except Exception:
             item = None
 
-        if item not in ALL_ITEMS:
+        if item not in ITEM_NAMES:
             log("标记参数无效：%r" % (item,))
             return False
+
+        if item in TIERED_ITEMS:
+            tier = valid_tier(price)
+            if tier is None:
+                log("标记参数缺少有效档位：%s price=%r -> 拒绝标记（fail-closed）" % (item, price))
+                diag.notify("异星灰域：%s 标记缺档位/档位非法（price=%r），跳过标记" % (item, price),
+                            "warn")
+                return False
+            return mark_item(item, tier)
 
         return mark_item(item)
 
 
-def mark_item(item):
-    if item not in ALL_ITEMS:
+def mark_item(item, price=None):
+    """把 (商品, 档位) 记入本周。分档商品缺档位直接拒绝，不落任何标记。"""
+    if item not in ITEM_NAMES:
         log("标记参数无效：%r" % (item,))
         return False
+    if item in TIERED_ITEMS and valid_tier(price) is None:
+        log("标记缺少有效档位：%s price=%r -> 拒绝标记（fail-closed）" % (item, price))
+        return False
+    key = done_key(item, price)
     week = current_week()
     marker = load_marker()
     if marker.get("week") != week:
         marker = {"week": week, "done": []}
     done = marker.setdefault("done", [])
-    if item not in done:
-        done.append(item)
+    if key not in done:
+        done.append(key)
         if not save_marker(marker):
             return False
-    selected = set(selected_items())
+    selected = {done_key(*case_tier(case)) for case in selected_items()}
     selected_done = len(selected.intersection(done))
-    log("已标记完成：%s（本周勾选项 %d/%d）" % (item, selected_done, len(selected)))
+    log("已标记完成：%s（本周勾选项 %d/%d）" % (key, selected_done, len(selected)))
     return True
 
 
@@ -314,10 +363,19 @@ def _task_id(argv):
     return int(getattr(getattr(argv, "task_detail", None), "task_id", 0) or 0)
 
 
-def remember_pending_purchase(task_id, item):
-    if item in ALL_ITEMS:
-        _PENDING_PURCHASES[int(task_id or 0)] = {"item": item, "ts": time.time()}
-        log("已识别待购买商品，等待购买成功弹窗确认：%s" % item)
+def remember_pending_purchase(task_id, item, price=None):
+    if item not in ITEM_NAMES:
+        return
+    if item in TIERED_ITEMS and valid_tier(price) is None:
+        log("待购买商品缺少有效档位：%s price=%r -> 不记忆（fail-closed）" % (item, price))
+        return
+    _PENDING_PURCHASES[int(task_id or 0)] = {
+        "item": item,
+        "price": valid_tier(price) if item in TIERED_ITEMS else None,
+        "ts": time.time(),
+    }
+    log("已识别待购买商品，等待购买成功弹窗确认：%s%s"
+        % (item, ("@%s" % price) if item in TIERED_ITEMS else ""))
 
 
 @AgentServer.custom_action("alien_shop_confirm_purchase")
@@ -328,10 +386,10 @@ class AlienShopConfirmPurchase(CustomAction):
         task_id = _task_id(argv)
         pending = _PENDING_PURCHASES.get(task_id) or {}
         item = pending.get("item")
-        if item not in ALL_ITEMS:
+        if item not in ITEM_NAMES:
             log("识别到购买成功弹窗，但当前任务没有待确认商品；交给通用弹窗处理")
             return False
-        marked = mark_item(item)
+        marked = mark_item(item, pending.get("price"))
         try:
             x, y, w, h = argv.box
             context.tasker.controller.post_click(int(x + w / 2), int(y + h / 2)).wait()
@@ -339,7 +397,8 @@ class AlienShopConfirmPurchase(CustomAction):
             log("购买成功后关闭获得物品弹窗失败：%s" % exc)
             return False
         _PENDING_PURCHASES.pop(task_id, None)
-        log("购买成功已确认：%s" % item)
+        log("购买成功已确认：%s%s" % (item, ("@%s" % pending.get("price"))
+                                   if item in TIERED_ITEMS else ""))
         return marked
 
 

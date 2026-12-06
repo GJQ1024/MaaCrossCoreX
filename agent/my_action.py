@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 import time
 from pathlib import Path
 
@@ -81,7 +82,8 @@ class CostGuardAction(CustomAction):
 
     custom_action_param:
       roi:   [x, y, w, h]（默认全屏）
-      allow: ["构建蓝图", ...]  命中即放行（优先于 deny）
+      allow: ["构建蓝图", ...]  命中即放行（默认优先于 deny）
+      deny_first: true         可选；true 时 deny 命中优先于 allow
       deny:  ["粲晶", "星贸凭证", "¥", "$", ...]
       unknown: "allow" | "deny"（都没命中时如何处理，默认 allow）
       on_deny: ["节点"]（改道目标；为空则返回 False 让节点失败）
@@ -101,7 +103,7 @@ class CostGuardAction(CustomAction):
         roi = list(param.get("roi") or [0, 0, 1280, 720])
         allow = [str(item) for item in (param.get("allow") or [])]
         deny = [str(item) for item in (param.get("deny") or [])]
-        unknown = str(param.get("unknown") or "allow").lower()
+        unknown = str(param.get("unknown") or "deny").lower()
         on_deny = param.get("on_deny") or []
         if isinstance(on_deny, str):
             on_deny = [on_deny]
@@ -130,20 +132,40 @@ class CostGuardAction(CustomAction):
                     items.append((str(value), getattr(item, "box", None)))
         joined = " ".join(texts)
         hit_allow = any(key in joined for key in allow)
-        hit_deny = any(key in joined for key in deny)
+        # OCR may mistake a staffed/progress ratio such as "$5/5" for a price.
+        # Remove only currency + integer numerator/denominator; retain all price
+        # forms (including decimals) and non-currency deny keywords.
+        deny_text = re.sub(r"[¥$]\s*\d+\s*/\s*\d+", "", joined)
+        hit_deny = any(
+            (key in deny_text) if key in ("¥", "$", "￥") else (key in joined)
+            for key in deny
+        )
+
+        if param.get("deny_first") and hit_deny:
+            log.error("费用闸拦截（%s）：%s", reason, joined[:120])
+            if on_deny:
+                context.override_next(argv.node_name, list(on_deny))
+                return True
+            return False
 
         if hit_allow:
             if param.get("click_allow"):
+                clicked = False
                 for value, box in items:
                     if any(key in value for key in allow):
-                        if box:
+                        if box is not None and box[2] > 0 and box[3] > 0:
                             x = int(box[0]) + int(box[2]) // 2
                             y = int(box[1]) + int(box[3]) // 2
                             context.tasker.controller.post_click(x, y).wait()
                             log.info("费用闸按白名单点击：%s @(%d,%d)", value, x, y)
+                            clicked = True
                             break
-            log.info("费用闸放行：%s", joined[:120])
-            return True
+                if clicked:
+                    log.info("费用闸放行：%s", joined[:120])
+                    return True
+            else:
+                log.info("费用闸放行：%s", joined[:120])
+                return True
         if hit_deny or unknown == "deny":
             log.error("费用闸拦截（%s）：%s", reason, joined[:120])
             if on_deny:

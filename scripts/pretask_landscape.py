@@ -55,9 +55,11 @@ import argparse
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 import time
+import zlib
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -410,18 +412,70 @@ def run_adb(*args: str, timeout: int = 20) -> tuple[int, str, str]:
         return 1, "", str(exc)
 
 
-def screencap() -> bytes | None:
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+_PNG_PREFIX_SCAN_LIMIT = 4096
+_DIAG_PREVIEW_BYTES = 24
+_last_screencap_diag: dict = {}
+
+
+def _format_head_diag(data: bytes | None, stderr_text: str = "", source: str = "raw") -> dict:
+    raw = data or b""
+    head = raw[:_DIAG_PREVIEW_BYTES]
+    head_hex = " ".join(f"{b:02x}" for b in head)
+    head_ascii = "".join(chr(b) if 32 <= b < 127 else "." for b in head)
+    stderr_summary = (stderr_text or "").strip().splitlines()[0][:160] if (stderr_text or "").strip() else ""
+    return {
+        "source": source,
+        "bytes": len(raw),
+        "head_hex": head_hex,
+        "head_ascii": head_ascii,
+        "stderr": stderr_summary,
+    }
+
+
+def _set_last_diag(data: bytes | None, stderr_text: str = "", source: str = "raw") -> None:
+    _last_screencap_diag.clear()
+    _last_screencap_diag.update(_format_head_diag(data, stderr_text, source))
+
+
+def _diag_summary(diag: dict | None = None) -> str:
+    d = diag if diag is not None else _last_screencap_diag
+    if not d:
+        return ""
+    parts = [f"source={d.get('source', 'unknown')}", f"bytes={d.get('bytes', 0)}"]
+    if d.get("head_hex"):
+        parts.append(f"head_hex=[{d['head_hex']}]")
+    if d.get("head_ascii"):
+        parts.append(f"head_ascii={d['head_ascii']!r}")
+    if d.get("stderr"):
+        parts.append(f"stderr={d['stderr']!r}")
+    return ", ".join(parts)
+
+
+def screencap(png: bool = False) -> bytes | None:
+    args = [adb_path(), "-s", adb_serial(), "exec-out", "screencap"]
+    source = "raw"
+    if png:
+        args.append("-p")
+        source = "png"
     try:
         result = subprocess.run(
-            [adb_path(), "-s", adb_serial(), "exec-out", "screencap"],
+            args,
             capture_output=True,
             timeout=25,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
+        stderr_text = (
+            result.stderr.decode("utf-8", errors="replace")
+            if isinstance(result.stderr, (bytes, bytearray))
+            else str(result.stderr or "")
+        )
+        _set_last_diag(result.stdout, stderr_text, source)
         if result.returncode != 0 or not result.stdout:
             return None
         return result.stdout
-    except Exception:
+    except Exception as exc:
+        _set_last_diag(b"", str(exc), source)
         return None
 
 
@@ -448,30 +502,42 @@ def get_orientation() -> int | None:
     return device_judge.get_orientation(adb_serial(), adb_path())
 
 
-def ensure_landscape_orientation() -> None:
+def ensure_landscape_orientation() -> bool:
     """竖→横→reset 切换（实现唯一在 device_judge.ensure_landscape_orientation）。
 
     背景：<实例> 物理面板 720×1280（竖），游戏 Activity 锁竖屏；
     直接 `wm size 1280x720`（Override）会把已横屏设备改坏（实测
     mCurrentOrientation 翻成 0、宿主窗口压成 0.56 竖条）。
     dance 细节见 device_judge 同名函数的 docstring，勿在此复刻。
+
+    返回 True=本次确实写过分辨率（调用方据此决定要不要写 density，见
+    device_judge.ensure_density 的 size_changed 闸门）。
     """
+    was_portrait = device_judge.is_portrait(device_judge.get_orientation(adb_serial(), adb_path()))
     if not device_judge.ensure_landscape_orientation(adb_serial(), adb_path(), log=log):
         log("警告：显示修正失败，已按原值回滚；后续预检会给出明确失败原因")
+        return False
+    return was_portrait
 
 
 def _pixel_stats(pixels: memoryview, w: int, h: int, per_pixel: int) -> tuple[float, int, int]:
-    """统计非黑像素占比与包围盒；只用 stdlib。
+    """统计非黑像素占比与包围盒；只用 stdlib（发布包是嵌入式 Python，没有 numpy）。
 
-    发布包用的是嵌入式 Python，没有 numpy，所以这里逐像素扫。
-    1280x720 约 0.9M 像素，单帧 1~2 秒，预检重试上限 4 次仍可接受。
+    2026-11-24 改行采样：原实现逐像素扫全帧，1080p 比 720p 慢 2.25 倍，预检
+    4 次重试会拖到十几秒。现在每 stride 行取 1 行，stride = min(4, h // 200)
+    —— 既满足「每 4 行取 1 行」（1080 行取 270 行），又保证「至少 200 行」
+    （720 行取 240 行）。fill 按采样行数归一（count / sampled），黑屏 95% /
+    弹窗 50% 两个门槛的结论不变；bbox 只作诊断，y 范围跟着采样行走。
     """
     threshold = device_judge.BLACK_THRESHOLD
+    stride = max(1, min(4, h // 200)) if h else 1
     count = 0
+    sampled = 0
     min_x, max_x = w, -1
     min_y, max_y = h, -1
     if per_pixel == 4:
-        for y in range(h):
+        for y in range(0, h, stride):
+            sampled += w
             base = y * w * 4
             for x in range(w):
                 i = base + x * 4
@@ -486,7 +552,8 @@ def _pixel_stats(pixels: memoryview, w: int, h: int, per_pixel: int) -> tuple[fl
                     if y > max_y:
                         max_y = y
     elif per_pixel == 3:
-        for y in range(h):
+        for y in range(0, h, stride):
+            sampled += w
             base = y * w * 3
             for x in range(w):
                 i = base + x * 3
@@ -502,7 +569,8 @@ def _pixel_stats(pixels: memoryview, w: int, h: int, per_pixel: int) -> tuple[fl
                         max_y = y
     else:
         # RGB565：各通道位宽 5/6/5，阈值按 12/255 等比缩放（约 1/2/1）
-        for y in range(h):
+        for y in range(0, h, stride):
+            sampled += w
             base = y * w * 2
             for x in range(w):
                 i = base + x * 2
@@ -517,39 +585,186 @@ def _pixel_stats(pixels: memoryview, w: int, h: int, per_pixel: int) -> tuple[fl
                         min_y = y
                     if y > max_y:
                         max_y = y
-    fill = count / float(w * h) if w and h else 0.0
+    fill = count / float(sampled) if sampled else 0.0
     bw = max_x - min_x + 1 if max_x >= 0 else 0
     bh = max_y - min_y + 1 if max_y >= 0 else 0
     return fill, bw, bh
 
 
-def analyze_frame(data: bytes):
-    """解 adb exec-out screencap 的原始帧并直接给出统计量（无第三方依赖）。
+def _paeth_predictor(a: int, b: int, c: int) -> int:
+    p = a + b - c
+    pa = abs(p - a)
+    pb = abs(p - b)
+    pc = abs(p - c)
+    if pa <= pb and pa <= pc:
+        return a
+    if pb <= pc:
+        return b
+    return c
 
-    头部 12 字节（w, h, format）或 16 字节（多一个 colorspace），
-    format: 1/2=RGBA/RGBX 4字节，3=RGB 3字节，4=RGB565 2字节。
+
+def _unfilter_png_rows(raw_scanlines: bytes, w: int, h: int, bpp: int) -> bytes | None:
+    stride = w * bpp
+    expected_len = h * (1 + stride)
+    if len(raw_scanlines) < expected_len:
+        return None
+    out = bytearray(h * stride)
+    prev = bytearray(stride)
+    pos = 0
+    for y in range(h):
+        ftype = raw_scanlines[pos]
+        pos += 1
+        row = raw_scanlines[pos : pos + stride]
+        pos += stride
+        cur = bytearray(stride)
+        if ftype == 0:  # None
+            cur[:] = row
+        elif ftype == 1:  # Sub
+            for i in range(stride):
+                left = cur[i - bpp] if i >= bpp else 0
+                cur[i] = (row[i] + left) & 0xFF
+        elif ftype == 2:  # Up
+            for i in range(stride):
+                cur[i] = (row[i] + prev[i]) & 0xFF
+        elif ftype == 3:  # Average
+            for i in range(stride):
+                left = cur[i - bpp] if i >= bpp else 0
+                cur[i] = (row[i] + ((left + prev[i]) >> 1)) & 0xFF
+        elif ftype == 4:  # Paeth
+            for i in range(stride):
+                left = cur[i - bpp] if i >= bpp else 0
+                up = prev[i]
+                up_left = prev[i - bpp] if i >= bpp else 0
+                cur[i] = (row[i] + _paeth_predictor(left, up, up_left)) & 0xFF
+        else:
+            return None
+        row_start = y * stride
+        out[row_start : row_start + stride] = cur
+        prev = cur
+    return bytes(out)
+
+
+def _gray_stats(pixels: memoryview, w: int, h: int, per_pixel: int) -> tuple[float, int, int]:
+    threshold = device_judge.BLACK_THRESHOLD
+    row_stride = max(1, min(4, h // 200)) if h else 1
+    count = 0
+    sampled = 0
+    min_x, max_x = w, -1
+    min_y, max_y = h, -1
+    for y in range(0, h, row_stride):
+        sampled += w
+        base = y * w * per_pixel
+        for x in range(w):
+            if pixels[base + x * per_pixel] > threshold:
+                count += 1
+                if x < min_x:
+                    min_x = x
+                if x > max_x:
+                    max_x = x
+                if y < min_y:
+                    min_y = y
+                if y > max_y:
+                    max_y = y
+    fill = count / float(sampled) if sampled else 0.0
+    bw = max_x - min_x + 1 if max_x >= 0 else 0
+    bh = max_y - min_y + 1 if max_y >= 0 else 0
+    return fill, bw, bh
+
+
+def _analyze_png(data: bytes) -> dict | None:
+    sig_pos = data.find(_PNG_SIGNATURE, 0, _PNG_PREFIX_SCAN_LIMIT)
+    if sig_pos < 0:
+        return None
+    pos = sig_pos + len(_PNG_SIGNATURE)
+    w = h = 0
+    bit_depth = color_type = interlace = -1
+    idat_parts: list[bytes] = []
+    seen_ihdr = False
+    while pos + 8 <= len(data):
+        length, chunk_type = struct.unpack(">I4s", data[pos : pos + 8])
+        pos += 8
+        if pos + length + 4 > len(data):
+            return None
+        chunk_data = data[pos : pos + length]
+        pos += length + 4  # skip chunk data + 4-byte CRC
+        if chunk_type == b"IHDR":
+            if length != 13:
+                return None
+            w, h, bit_depth, color_type, compression, filter_method, interlace = struct.unpack(
+                ">IIBBBBB", chunk_data
+            )
+            if compression != 0 or filter_method != 0 or interlace != 0:
+                return None
+            seen_ihdr = True
+        elif chunk_type == b"IDAT":
+            idat_parts.append(chunk_data)
+        elif chunk_type == b"IEND":
+            break
+    if not seen_ihdr or w <= 0 or h <= 0 or bit_depth != 8 or not idat_parts:
+        return None
+    channels = {0: 1, 2: 3, 4: 2, 6: 4}.get(color_type)
+    if not channels:
+        return None
+    try:
+        raw_scanlines = zlib.decompress(b"".join(idat_parts))
+    except zlib.error:
+        return None
+    pixels_bytes = _unfilter_png_rows(raw_scanlines, w, h, channels)
+    if pixels_bytes is None:
+        return None
+    view = memoryview(pixels_bytes)
+    if channels in (3, 4):
+        fill, bw, bh = _pixel_stats(view, w, h, channels)
+    else:
+        fill, bw, bh = _gray_stats(view, w, h, channels)
+    return {"w": w, "h": h, "fill": fill, "bbox_w": bw, "bbox_h": bh}
+
+
+def analyze_frame(data: bytes):
+    """解 adb exec-out screencap 的原始帧或 PNG 帧并直接给出统计量（无第三方依赖）。
+
+    raw 头部 12 字节（w, h, format）或 16 字节（多一个 colorspace），
+    format: 1/2=RGBA/RGBX 4字节，3=RGB 3字节，4=RGB565 2字节，5=BGRA_8888 4字节；
+    若为 PNG（含合理前缀内嵌 PNG），使用 stdlib struct + zlib 解析。
     """
-    for header in (12, 16):
-        if len(data) <= header:
-            continue
-        w, h, fmt = (int.from_bytes(data[i : i + 4], "little") for i in (0, 4, 8))
-        body = len(data) - header
-        per_pixel = {1: 4, 2: 4, 3: 3, 4: 2}.get(fmt)
-        if not per_pixel or w <= 0 or h <= 0:
-            continue
-        if body < w * h * per_pixel:
-            continue
-        pixels = memoryview(data)[header : header + w * h * per_pixel]
-        fill, bw, bh = _pixel_stats(pixels, w, h, per_pixel)
-        return {"w": w, "h": h, "fill": fill, "bbox_w": bw, "bbox_h": bh}
+    if not data:
+        return None
+    if data.startswith(_PNG_SIGNATURE):
+        return _analyze_png(data)
+    for exact_only in (True, False):
+        for header in (16, 12):
+            if len(data) <= header:
+                continue
+            w, h, fmt = (int.from_bytes(data[i : i + 4], "little") for i in (0, 4, 8))
+            body = len(data) - header
+            per_pixel = {1: 4, 2: 4, 3: 3, 4: 2, 5: 4}.get(fmt)
+            if not per_pixel or w <= 0 or h <= 0:
+                continue
+            expected = w * h * per_pixel
+            if (body != expected) if exact_only else (body < expected):
+                continue
+            pixels = memoryview(data)[header : header + expected]
+            fill, bw, bh = _pixel_stats(pixels, w, h, per_pixel)
+            return {"w": w, "h": h, "fill": fill, "bbox_w": bw, "bbox_h": bh}
+    if _PNG_SIGNATURE in data[:_PNG_PREFIX_SCAN_LIMIT]:
+        return _analyze_png(data)
     return None
 
 
-def preflight_once(data: bytes) -> dict:
+def preflight_once(data: bytes, diag: dict | None = None) -> dict:
     """解码原始帧后交给 device_judge.judge_frame 统一判定（尺寸 + 黑屏；弹窗只附注）。"""
     decoded = analyze_frame(data)
     if decoded is None:
-        return {"ok": False, "reason": "帧解析失败（screencap 头部/格式不符）"}
+        d = diag if diag is not None else _format_head_diag(data, source="raw")
+        result = {
+            "ok": False,
+            "reason": "帧解析失败（screencap 头部/格式不符）",
+            "frame_parse_failed": True,
+        }
+        summary = _diag_summary(d)
+        if summary:
+            result["diag"] = summary
+        return result
     return device_judge.judge_frame(decoded)
 
 
@@ -573,12 +788,34 @@ def preflight(retries: int = 4, interval: float = 1.2) -> dict:
     last = {"ok": False, "reason": "未取到帧"}
     for attempt in range(retries):
         data = screencap()
+        raw_diag = dict(_last_screencap_diag)
         if data:
-            last = preflight_once(data)
+            last = preflight_once(data, diag=raw_diag)
             if last["ok"]:
                 return last
         else:
-            last = {"ok": False, "reason": "screencap 返回空"}
+            last = {"ok": False, "reason": "screencap 返回空", "frame_parse_failed": True}
+            summary = _diag_summary(raw_diag)
+            if summary:
+                last["diag"] = summary
+
+        # fast-path raw 失败（空或解析失败）时，兜底尝试一次 screencap -p (PNG)
+        if last.get("frame_parse_failed"):
+            try:
+                png_data = screencap(png=True)
+            except TypeError:
+                png_data = None
+            png_diag = dict(_last_screencap_diag)
+            if png_data:
+                png_res = preflight_once(png_data, diag=png_diag)
+                if png_res["ok"]:
+                    return png_res
+                last = png_res
+                if raw_diag and last.get("frame_parse_failed"):
+                    last["raw_diag"] = _diag_summary(raw_diag)
+            elif png_diag:
+                last["png_diag"] = _diag_summary(png_diag)
+
         if attempt < retries - 1:
             time.sleep(interval)
     return last
@@ -716,9 +953,11 @@ def main() -> int:
 
     if args.apply:
         # 显示修正：竖→横切换（仅任务真正开始前执行，失败按原值回滚）
-        ensure_landscape_orientation()
-        # 确保 density 正确（不影响方向）：只在不一致时写，失败按原值回滚
-        device_judge.ensure_density(adb_serial(), adb_path(), log=log)
+        size_changed = ensure_landscape_orientation()
+        # density 只在本次确实改过分辨率时才写（写 density 会触发渲染面重算，
+        # 本来好的设备不该被无谓重写）；只在不一致时写，失败按原值回滚
+        device_judge.ensure_density(adb_serial(), adb_path(), log=log,
+                                    size_changed=size_changed)
         log("开始预检（--apply，允许写设备）")
     else:
         log("只读模式：只做检测、不写设备；确需修复请由任务入口传 --apply")
@@ -737,14 +976,29 @@ def main() -> int:
 
     log(f"预检失败：{info['reason']}")
     orientation = device_judge.get_orientation(adb_serial(), adb_path())
+    w_val, h_val = info.get("w"), info.get("h")
+    surface_desc = f"{w_val}x{h_val}" if (w_val and h_val) else "未知（帧未解析）"
     log(
-        f"期望：{device_judge.EXPECTED_W}×{device_judge.EXPECTED_H} 横屏（tablet.3）；"
-        f"当前：渲染面 {info.get('w')}×{info.get('h')}，orientation={orientation}"
+        f"当前：渲染面 {surface_desc}，orientation={orientation}"
+        "（adb shell dumpsys display 查 mCurrentOrientation，0/2=竖 1/3=横）"
     )
+    if info.get("diag"):
+        log(f"诊断：{info['diag']}")
+    if info.get("raw_diag"):
+        log(f"raw 诊断：{info['raw_diag']}")
+    if info.get("png_diag"):
+        log(f"png 诊断：{info['png_diag']}")
+    if info.get("frame_parse_failed"):
+        log("建议：帧数据解析失败，请检查模拟器渲染状态、重启模拟器实例或查看上方诊断头部信息")
+    else:
+        log(f"建议：{device_judge.baseline_hint()}")
     log(f"详情：{info}")
-    log("已中止本次自动化（预检失败，识别会失准）。请确认 MuMu 实例分辨率 1280x720 且已横屏"
-        "（adb shell dumpsys display 查 mCurrentOrientation，0/2=竖 1/3=横）；"
-        "弹窗/黑边不算失败，只有竖屏、渲染面尺寸不对或整帧黑屏才会拦")
+    if info.get("frame_parse_failed"):
+        log("已中止本次自动化（预检失败：未能从 screencap 解析有效帧，请先检查模拟器渲染或 ADB 输出诊断后重跑）")
+    else:
+        log("已中止本次自动化（预检失败，识别会失准）。注意：归一判据要求「16:9 且归一后长边"
+            " 1280±1」，弹窗/黑边不算失败，只有竖屏、比例不是 16:9 或整帧黑屏才会拦；"
+            "本预检失败会让壳中止整个队列，请按上面的档位自行改好分辨率后重跑")
     return EXIT_PREFLIGHT
 
 

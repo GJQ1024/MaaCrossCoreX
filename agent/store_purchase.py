@@ -8,6 +8,9 @@
 - 同名不同价：匹配键为「名字 + 价格」。同名出现多价时，白名单条目必须配 `price` 才买，
   未配则判歧义跳过（fail-closed）；同名只有一个价格时不强制比价（阶梯涨价属正常）。
   多价命中后锚定货架格位，重扫时跟住同一档，不会串到另一档同名商品。
+- 前缀可变（P-171）：条目可配 `name_suffix`（如 传说星尘），货架名以它结尾即命中，
+  前缀不限（虫洞/乐团…）；不配则不按前缀匹配（fail-closed）。
+- 每轮每种最多买 1 件：同一条目命中多张卡（同价/不同前缀）只买一张，买过的条目本轮不再买。
 - 余额保底 balance_floor（每店默认 0，可在白名单 store 级覆盖；2026-11-06 用户口径：勾了就买干净）：
   买前 余额-单价 < 保底 → 立即停止该店。保底为 0 时只有「余额 < 单价」才停，记「余额不足」并停止
   （不是跳过继续）；这是唯一的金额类拦截。
@@ -163,7 +166,16 @@ def _save_frame(context: Context, tag: str):
 
 
 def _load_whitelist():
-    data = json.loads(WHITELIST_PATH.read_text(encoding="utf-8"))
+    try:
+        text = WHITELIST_PATH.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        # 白名单是运行期必需配置，发布产物必须带上；调用点只记「白名单读取失败：…」，
+        # 所以这里直接抛出可落实的 RuntimeError，而不是裸 FileNotFoundError。
+        raise RuntimeError(
+            "缺少 config/purchase_whitelist.json（发布产物必须带上该配置），"
+            "商店任务无法按白名单运行"
+        ) from None
+    data = json.loads(text)
     stores = data.get("stores")
     if not isinstance(stores, dict):
         raise ValueError("purchase_whitelist.json 缺少 stores")
@@ -372,6 +384,17 @@ def _scan_page(context: Context, layout: dict):
     return found
 
 
+def _shelf_name_matches(whitelist_name, shelf_name, suffix):
+    """货架名 == 白名单名；或白名单显式配了 name_suffix 且「货架名」以它结尾。
+
+    注意比较方向：后缀必须作用在 OCR 读到的货架名上，不能作用在白名单名上，
+    否则白名单名自带该后缀（虫洞传说星尘 / 传说星尘）会让任意货架名都命中。
+    """
+    if shelf_name == whitelist_name:
+        return True
+    return bool(suffix) and shelf_name.endswith(suffix)
+
+
 def _resolve_shelf(shelf, items, anchors=None, page=0):
     """按「名字 + 价格」把白名单条目解析到货架条目。
 
@@ -385,7 +408,10 @@ def _resolve_shelf(shelf, items, anchors=None, page=0):
     resolved = []
     for index, item in enumerate(items):
         name = str(item.get("name") or "")
-        cands = [entry for entry in shelf if entry.get("name") == name]
+        # name_suffix 配在白名单条目上（shelf 侧）；OCR 结果不会带这个字段
+        cands = [entry for entry in shelf
+                 if _shelf_name_matches(str(entry.get("name") or ""), name,
+                                        str(entry.get("name_suffix") or "").strip())]
         if not cands:
             continue
         prices = sorted({entry["price"] for entry in cands if entry.get("price") is not None})
@@ -420,6 +446,18 @@ def _resolve_shelf(shelf, items, anchors=None, page=0):
             continue
         resolved.extend((index, item, entry) for entry in tier)
     return resolved
+
+
+def _one_per_item(resolved, bought_indexes):
+    """每轮每种最多 1 件：同一白名单条目（多种前缀/多张同价卡）只留第一张，买过的本轮跳过。"""
+    seen = set(bought_indexes or ())
+    out = []
+    for index, item, entry in resolved:
+        if index in seen:
+            continue
+        seen.add(index)
+        out.append((index, item, entry))
+    return out
 
 
 def _ocr_screen_text(context: Context):
@@ -581,6 +619,7 @@ class StorePurchaseAction(CustomAction):
 
             page = 0
             anchors = {}  # 白名单下标 -> (页, 行, 列)，同名多价命中后跟住同一档
+            bought_indexes = set()  # 本轮买过的白名单条目下标，每种最多买 1 件（P-171）
             while page < layout["max_pages"] and bought < max_items:
                 shelf = _scan_page(context, layout)
                 log.info("[%s] 第 %d 页货架 %d 件：%s", layout["label"], page + 1, len(shelf),
@@ -598,7 +637,8 @@ class StorePurchaseAction(CustomAction):
 
                 candidates = []
                 floor_hit = False
-                for index, item, entry in _resolve_shelf(shelf, items, anchors, page):
+                for index, item, entry in _one_per_item(
+                        _resolve_shelf(shelf, items, anchors, page), bought_indexes):
                     name = str(item.get("name") or "")
                     if entry["soldout"] or entry["remain"] == 0:
                         log.info("[%s] %s 价 %s 已售罄/剩余0，跳过", layout["label"], name, entry["price"])
@@ -662,6 +702,7 @@ class StorePurchaseAction(CustomAction):
                     purchased = True
                     # 同名多价时记住货架格位：涨价后仍跟住同一档，不串到另一档
                     anchors[index] = (page, entry["page_row"], entry["page_col"])
+                    bought_indexes.add(index)
                     break  # 买完一件重扫当前页（剩余数与阶梯价都会变）
 
                 if purchased:

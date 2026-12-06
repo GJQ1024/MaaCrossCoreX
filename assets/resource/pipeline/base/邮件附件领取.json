@@ -1,23 +1,5 @@
 {
-  "邮件附件领取": {
-    "next": [
-      "[JumpBack]通用-待机唤醒",
-      "[JumpBack]子任务_点击取消",
-      "[JumpBack]子任务_关闭公告",
-      "[JumpBack]子任务_关闭周年公告",
-      "[JumpBack]子任务_关闭促销弹窗",
-      "邮件领取_门禁",
-      "邮件领取_锚点检查",
-      "[JumpBack]子任务_进入首页"
-    ],
-    "timeout": 300000,
-    "on_error": [
-      "邮件领取_失败"
-    ],
-    "next_doc": "独立邮件附件领取任务：主界面 -> 邮件 -> mail_claim（三重判据）-> 回主界面。与「领取奖励」解耦，避免被 DailyRewards 的每日任务记忆拦截，便于单独执行与验证。"
-  },
-
-  "邮件领取_门禁": {
+    "邮件领取_门禁": {
     "recognition": {
       "type": "DirectHit"
     },
@@ -55,7 +37,10 @@
     "action": {
       "type": "DoNothing"
     },
-    "next_doc": "幂等跳过终端（无 next）：不重复进入邮箱，正常结束"
+    "next": [
+      "领奖_邮件完转每日"
+    ],
+    "next_doc": "幂等跳过（5 分钟内已领过/并发互斥）：不重复进入邮箱，直接回领奖链路继续每日任务段"
   },
 
   "邮件领取_锚点检查": {
@@ -219,8 +204,8 @@
     "custom_action": "resource_stats",
     "custom_action_param": { "task": "MailAttachments", "phase": "after" },
     "next": [
-      "通用_回主界面并结束"
+      "领奖_邮件完转每日"
     ],
-    "next_doc": "2026-11-15 资源统计接入：任务结束拍 after，随后交给通用收尾"
+    "next_doc": "2026-11-24 邮件合并进「领取奖励」：拍完 after 后回到领奖链路继续每日任务段"
   }
 }

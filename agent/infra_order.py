@@ -32,6 +32,8 @@ import logging
 import re
 import time
 
+import numpy as np
+
 from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
@@ -118,7 +120,7 @@ def _scaled_roi(roi_ref, image):
     ]
 
 
-def _ocr(context, image, roi):
+def _ocr_results(context, image, roi):
     detail = context.run_recognition(
         OCR_NODE, image,
         pipeline_override={OCR_NODE: {
@@ -126,14 +128,20 @@ def _ocr(context, image, roi):
         }},
     )
     if not detail:
-        return ""
-    items = getattr(detail, "all_results", None) or []
-    texts = [str(getattr(item, "text", "")) for item in items]
-    if not texts:
+        return []
+    items = list(getattr(detail, "all_results", None) or [])
+    if not items:
         best = getattr(detail, "best_result", None)
-        if best is not None and getattr(best, "text", None):
-            texts = [str(best.text)]
-    return " ".join(text for text in texts if text)
+        if best is not None:
+            items = [best]
+    return [
+        (str(getattr(item, "text", "") or ""), _box_list(getattr(item, "box", None)))
+        for item in items
+    ]
+
+
+def _ocr(context, image, roi):
+    return " ".join(text for text, _box in _ocr_results(context, image, roi) if text)
 
 
 def _read_title(context):
@@ -274,14 +282,14 @@ def _match_template_all(context, image, template, roi, threshold):
         if float(getattr(item, "score", 1.0)) < float(threshold):
             continue
         box = _box_list(getattr(item, "box", None))
-        if box:
+        if box and box not in boxes:
             boxes.append(box)
     if not boxes:
         best = getattr(detail, "best_result", None)
         box = _box_list(getattr(best, "box", None)) if best is not None else None
         if box is None:
             box = _box_list(getattr(detail, "box", None))
-        if box:
+        if box and box not in boxes:
             boxes.append(box)
     return boxes
 
@@ -520,6 +528,61 @@ class InfraFriendSwitchAction(CustomAction):
         return False
 
 
+def _valid_box(box, image):
+    try:
+        values = _box_list(box)
+        if values is None or len(values) != 4:
+            return None
+        x, y, w, h = values
+        height, width = image.shape[:2]
+        if w <= 0 or h <= 0 or x < 0 or y < 0 or x + w > width or y + h > height:
+            return None
+        return values
+    except Exception:
+        return None
+
+
+def _rgb_to_opencv_hsv(rgb):
+    """Convert uint8 RGB pixels to OpenCV HSV units using NumPy only."""
+    values = np.asarray(rgb, dtype=np.float32) / 255.0
+    red, green, blue = values[..., 0], values[..., 1], values[..., 2]
+    maximum = values.max(axis=2)
+    minimum = values.min(axis=2)
+    delta = maximum - minimum
+    hue = np.zeros_like(maximum)
+    nonzero = delta > 0
+    is_red = nonzero & (maximum == red)
+    is_green = nonzero & (maximum == green)
+    is_blue = nonzero & (maximum == blue)
+    hue[is_red] = ((green[is_red] - blue[is_red]) / delta[is_red]) % 6
+    hue[is_green] = (blue[is_green] - red[is_green]) / delta[is_green] + 2
+    hue[is_blue] = (red[is_blue] - green[is_blue]) / delta[is_blue] + 4
+    hue *= 30.0
+    saturation = np.divide(delta, maximum, out=np.zeros_like(delta), where=maximum > 0) * 255.0
+    return hue, saturation, maximum * 255.0
+
+
+def _is_gold_rare_card(image, icon):
+    """Return (gold-or-uncertain, gold-pixel-ratio) from the same card header."""
+    # The gold header is on the card's left side, matching the rare-label ROI.
+    roi = _card_offset_roi(icon, [-125, -48, 132, -4], image)
+    if roi is None:
+        return True, None
+    x, y, width, height = roi
+    crop = np.asarray(image[y:y + height, x:x + width])
+    if crop.ndim != 3 or crop.shape[2] < 3 or crop.shape[0] * crop.shape[1] < 1000:
+        return True, None
+    # Maa screenshots are BGR; convert to RGB before the vectorized HSV transform.
+    rgb = crop[..., :3][..., ::-1]
+    hue, saturation, value = _rgb_to_opencv_hsv(rgb)
+    ratio = float(((hue >= 12) & (hue <= 35) & (saturation >= 60) & (value >= 120)).mean())
+    if ratio >= 0.20:
+        return True, ratio
+    if ratio <= 0.05:
+        return False, ratio
+    return True, ratio
+
+
 @AgentServer.custom_recognition("infra_coin_order")
 class InfraCoinOrderRecognition(CustomRecognition):
     """普通星币订单的可交付识别：星币图标 + 同卡位交付按钮，且卡头没有稀有标记。
@@ -539,33 +602,215 @@ class InfraCoinOrderRecognition(CustomRecognition):
         else:
             roi = tuple(ORDER_LIST_ROI_REF)
 
-        icons = _match_template_all(
-            context, image, COIN_ICON_TEMPLATE, roi, COIN_ICON_THRESHOLD,
-        )
-        for icon in icons:
-            # 稀有卡交给 基建_星币_可交付 的稀有卡头判据，这里只处理普通卡。
-            rare = _match_template(
-                context, image, RARE_COIN_TEMPLATE,
-                _offset_roi(icon, RARE_SEARCH_OFFSET_REF), RARE_COIN_THRESHOLD,
-            )
-            if rare:
-                continue
-            button_roi = (
-                icon[0] + BUTTON_FROM_ICON_OFFSET_REF[0],
-                icon[1] + BUTTON_FROM_ICON_OFFSET_REF[1],
-                BUTTON_SEARCH_SIZE_REF[0],
-                BUTTON_SEARCH_SIZE_REF[1],
-            )
-            button = _match_template(
-                context, image, DELIVER_BUTTON_TEMPLATE, button_roi, DELIVER_BUTTON_THRESHOLD,
-            )
-            if not button:
-                continue
-            return CustomRecognition.AnalyzeResult(
-                box=tuple(button),
-                detail={"variant": "normal", "icon": list(icon), "button": list(button)},
-            )
+        try:
+            icons = _match_template_all(context, image, COIN_ICON_TEMPLATE, roi, COIN_ICON_THRESHOLD)
+            if not isinstance(icons, (list, tuple)):
+                return None
+            for raw_icon in icons:
+                icon = _valid_box(raw_icon, image)
+                if icon is None:
+                    return None
+                gold, _ratio = _is_gold_rare_card(image, icon)
+                if gold:
+                    continue
+                rare_roi = _card_offset_roi(icon, RARE_SEARCH_OFFSET_REF, image)
+                if rare_roi is None:
+                    return None
+                rare = _match_template(context, image, RARE_COIN_TEMPLATE, rare_roi, RARE_COIN_THRESHOLD)
+                if rare is not None:
+                    continue
+                button_roi = _card_offset_roi(icon, [*BUTTON_FROM_ICON_OFFSET_REF, *BUTTON_SEARCH_SIZE_REF], image)
+                if button_roi is None:
+                    return None
+                button = _match_template(context, image, DELIVER_BUTTON_TEMPLATE, button_roi, DELIVER_BUTTON_THRESHOLD)
+                if button is None:
+                    continue
+                button = _valid_box(button, image)
+                if button is None:
+                    return None
+                return CustomRecognition.AnalyzeResult(
+                    box=tuple(button),
+                    detail={"variant": "normal", "icon": list(icon), "button": list(button)},
+                )
+        except Exception:
+            log.exception("coin order matching failed closed")
+            return None
         return None
+
+
+@AgentServer.custom_recognition("infra_rare_coin_order")
+class InfraRareCoinOrderRecognition(CustomRecognition):
+    """唯一稀有星币交付：图标、金色卡头、稀有标与按钮必须在同一卡位。"""
+
+    def analyze(self, context, argv):
+        image = getattr(argv, "image", None)
+        if image is None:
+            return None
+        node_roi = getattr(argv, "roi", None)
+        if node_roi is not None and getattr(node_roi, "w", 0) > 0 and getattr(node_roi, "h", 0) > 0:
+            roi = _clamp_roi([node_roi.x, node_roi.y, node_roi.w, node_roi.h], image)
+        else:
+            roi = _clamp_roi(_scaled_roi(ORDER_LIST_ROI_REF, image), image)
+        if roi is None:
+            return None
+        try:
+            raw_icons = _match_template_all(context, image, COIN_ICON_TEMPLATE, roi, COIN_ICON_THRESHOLD)
+            if not isinstance(raw_icons, (list, tuple)):
+                return None
+            candidates = []
+            for raw_icon in raw_icons:
+                icon = _valid_box(raw_icon, image)
+                if icon is None:
+                    return None
+                gold, ratio = _is_gold_rare_card(image, icon)
+                if not gold or ratio is None or ratio < 0.20:
+                    continue
+                rare_roi = _card_offset_roi(icon, RARE_SEARCH_OFFSET_REF, image)
+                if rare_roi is None:
+                    return None
+                rare_raw = _match_template(context, image, RARE_COIN_TEMPLATE, rare_roi, RARE_COIN_THRESHOLD)
+                rare = _valid_box(rare_raw, image)
+                if rare is None:
+                    continue
+                button_roi = _card_offset_roi(rare, [-10, 190, 20, -30], image)
+                if button_roi is None:
+                    return None
+                button_raw = _match_template(context, image, DELIVER_BUTTON_TEMPLATE, button_roi, DELIVER_BUTTON_THRESHOLD)
+                button = _valid_box(button_raw, image)
+                if button is None:
+                    continue
+                candidates.append((icon, rare, button))
+            if len(candidates) != 1:
+                return None
+            icon, rare, button = candidates[0]
+            return CustomRecognition.AnalyzeResult(box=tuple(button), detail={"variant": "rare", "icon": icon, "rare": rare, "button": button})
+        except Exception:
+            log.exception("rare coin order matching failed closed")
+            return None
+
+
+BUILD_TICKET_AMOUNT_OFFSET_REF = [-117, 133, 119, -29]
+BUILD_TICKET_BUTTON_FROM_ICON_OFFSET_REF = [-134, 180]
+BUILD_TICKET_BUTTON_SEARCH_SIZE_REF = [217, 60]
+BUILD_TICKET_ICON_TEMPLATES = ["Infrastructures/构建票.png", "Infrastructures/构建票金色.png"]
+BUILD_TICKET_ICON_THRESHOLD = 0.9
+
+
+def _clamp_roi(roi, image):
+    height, width = image.shape[:2]
+    x, y, w, h = (int(v) for v in roi)
+    x0, y0 = max(0, min(width, x)), max(0, min(height, y))
+    x1, y1 = max(x0, min(width, x + w)), max(y0, min(height, y + h))
+    return None if x1 <= x0 or y1 <= y0 else [x0, y0, x1 - x0, y1 - y0]
+
+
+def _card_offset_roi(box, offset, image):
+    sx, sy = _scale(image)
+    dx, dy, dw, dh = offset
+    scaled = [round(dx * sx), round(dy * sy), round(dw * sx), round(dh * sy)]
+    return _clamp_roi([box[i] + scaled[i] for i in range(4)], image)
+
+
+def _box_iou(first, second):
+    ax, ay, aw, ah = (int(value) for value in first)
+    bx, by, bw, bh = (int(value) for value in second)
+    left, top = max(ax, bx), max(ay, by)
+    right, bottom = min(ax + aw, bx + bw), min(ay + ah, by + bh)
+    intersection = max(0, right - left) * max(0, bottom - top)
+    union = aw * ah + bw * bh - intersection
+    return intersection / union if union > 0 else 0.0
+
+
+def _same_delivery_button(first, second):
+    return tuple(first) == tuple(second)
+
+
+def _same_card_candidate(first_icon, first_amount_box, first_button, second_icon, second_amount_box, second_button):
+    # Caller limits this to cross-template candidates; require strong icon and OCR-box overlap.
+    return (
+        _same_delivery_button(first_button, second_button)
+        and _box_iou(first_icon, second_icon) >= 0.70
+        and _box_iou(first_amount_box, second_amount_box) >= 0.50
+    )
+
+
+@AgentServer.custom_recognition("infra_build_ticket")
+class InfraBuildTicketRecognition(CustomRecognition):
+    """逐张核对构建票图标、数量 OCR、交付按钮，仅唯一完整卡可交付。"""
+
+    def analyze(self, context, argv):
+        image = getattr(argv, "image", None)
+        if image is None:
+            return None
+        try:
+            raw_param = getattr(argv, "custom_recognition_param", None) or "{}"
+            if isinstance(raw_param, str):
+                raw_param = json.loads(raw_param)
+            amount = int(raw_param.get("amount"))
+        except (TypeError, ValueError, json.JSONDecodeError, AttributeError):
+            return None
+        if amount not in (6, 8, 10, 16, 18):
+            return None
+        node_roi = getattr(argv, "roi", None)
+        if node_roi is not None and getattr(node_roi, "w", 0) > 0 and getattr(node_roi, "h", 0) > 0:
+            icon_roi = _clamp_roi([node_roi.x, node_roi.y, node_roi.w, node_roi.h], image)
+        else:
+            icon_roi = _clamp_roi(_scaled_roi(ORDER_LIST_ROI_REF, image), image)
+        if icon_roi is None:
+            return None
+        icon_candidates = []
+        for template in BUILD_TICKET_ICON_TEMPLATES:
+            for icon in _match_template_all(context, image, template, icon_roi, BUILD_TICKET_ICON_THRESHOLD):
+                icon_candidates.append((template, icon))
+        log.debug("build-ticket probe amount=%s icon_roi=%s icons=%s", amount, icon_roi, icon_candidates)
+        amount_pattern = re.compile(r"^[xX×]?\s*" + re.escape(str(amount)) + r"$")
+        matches = []
+        for template, icon in icon_candidates:
+            amount_roi = _card_offset_roi(icon, BUILD_TICKET_AMOUNT_OFFSET_REF, image)
+            if amount_roi is None:
+                log.debug("build-ticket skip icon=%s amount_roi=empty", icon)
+                continue
+            raw_ocr_hits = _ocr_results(context, image, amount_roi)
+            ocr_hits = [
+                (text.strip(), box) for text, box in raw_ocr_hits
+                if box and amount_pattern.fullmatch(text.strip())
+            ]
+            log.debug("build-ticket icon=%s amount_roi=%s ocr=%s accepted=%s", icon, amount_roi, raw_ocr_hits, ocr_hits)
+            if len(ocr_hits) != 1:
+                continue
+            _text, amount_box = ocr_hits[0]
+            button_roi = _card_offset_roi(
+                icon,
+                [*BUILD_TICKET_BUTTON_FROM_ICON_OFFSET_REF, *BUILD_TICKET_BUTTON_SEARCH_SIZE_REF],
+                image,
+            )
+            if button_roi is None:
+                log.debug("build-ticket skip icon=%s button_roi=empty", icon)
+                continue
+            button = _match_template(context, image, DELIVER_BUTTON_TEMPLATE, button_roi, DELIVER_BUTTON_THRESHOLD)
+            log.debug("build-ticket icon=%s button_roi=%s button=%s", icon, button_roi, button)
+            if button:
+                candidate = (template, icon, amount_box, button)
+                duplicates = [
+                    entry for entry in matches
+                    if entry[0] != template and _same_card_candidate(
+                        entry[1], entry[2], entry[3], icon, amount_box, button,
+                    )
+                ]
+                if duplicates:
+                    continue
+                if any(entry[3] == button for entry in matches):
+                    log.debug("build-ticket ambiguous shared button matches=%s candidate=%s", matches, candidate)
+                    return None
+                matches.append(candidate)
+                if len(matches) > 1:
+                    log.debug("build-ticket ambiguous full matches=%s", matches)
+                    return None
+        if len(matches) != 1:
+            return None
+        _template, icon, _amount_box, button = matches[0]
+        log.info("build-ticket unique match icon=%s amount=%s button=%s", icon, amount, button)
+        return CustomRecognition.AnalyzeResult(box=tuple(int(v) for v in button), detail={"icon": [int(v) for v in icon], "amount": int(amount), "button": [int(v) for v in button]})
 
 
 @AgentServer.custom_action("infra_deliver_order")

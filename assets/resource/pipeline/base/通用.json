@@ -660,7 +660,7 @@
             }
         },
         "max_hit": 3,
-        "next_doc": "2026-11-09 #5 白名单外的二次确认框一律点「取消」并复核对话框消失；白名单（网络/宿舍/撤退/扫荡次数/购买/兑换/使用/战术重置/赠送）由各专用流程处理，generic 不代点。"
+        "next_doc": "2026-11-09 #5 白名单外的二次确认框一律点「取消」并复核对话框消失；白名单（网络/宿舍/撤退/扫荡次数/购买/兑换/使用/战术重置/赠送/确认退出）由各专用流程处理，generic 不代点。其中「确认退出」交 通用-遮罩_退出确认（preset=exit_confirm）点「取消」(555,404)——它是最后一道闸，点错一次就退游戏。"
     },
     "通用-资源足够": {
         "recognition": {
@@ -709,19 +709,21 @@
             "[JumpBack]通用-遮罩_获得物品",
             "[JumpBack]通用-遮罩_芯片仓库上限",
             "[JumpBack]通用-遮罩_战斗结算",
+            "[JumpBack]通用-遮罩_退出确认",
+            "[JumpBack]通用-遮罩_促销礼包_星贸",
             "[JumpBack]通用-遮罩_公告",
             "[JumpBack]通用-遮罩_周年公告",
             "[JumpBack]通用-遮罩_促销礼包",
             "通用-遮罩_无遮罩"
         ],
-        "next_doc": "2026-11-09 通用遮罩分流器（识别闸门）。必须做识别：原 DirectHit 恒命中，作为 [JumpBack] 目标时回跳后父节点重扫又命中自己，16:25 实跑确认会无限重入 子任务_进入首页。闸门 preset=any 按 ui_common.MASK_ANY_ORDER 逐种探测，无遮罩时不命中、正常交给父链下一个候选。命中后由对应子节点 ui_mask_close 关闭并复核；关不掉走该子节点 on_error → 留帧 → task_fail。被 子任务_进入首页 的 JumpBack 链引用（在 通用-断线恢复 之后）。2026-11-12 改：六个子节点改为 [JumpBack] 且自身无 next（照 docs/tutorial.md:82「复用节点自身没有 next」与 子任务_关闭公告 的写法）；闸门 next 末尾挂 通用-遮罩_无遮罩 作为恒命中出口，避免「遮罩已关掉、闸门不再命中」时子节点等 next 超时被判 node_failed（11:37 角斗场 / 12:03 领奖两处就是这样假失败）。"
+        "next_doc": "2026-11-09 通用遮罩分流器（识别闸门）。必须做识别：原 DirectHit 恒命中，作为 [JumpBack] 目标时回跳后父节点重扫又命中自己，16:25 实跑确认会无限重入 子任务_进入首页。闸门 preset=any 按 ui_common.MASK_ANY_ORDER 逐种探测，无遮罩时不命中、正常交给父链下一个候选。命中后由对应子节点 ui_mask_close 关闭并复核；关不掉走该子节点 on_error → 留帧 → task_fail。被 子任务_进入首页 的 JumpBack 链引用（在 通用-断线恢复 之后）。2026-11-12 改：七个子节点改为 [JumpBack] 且自身无 next（照 docs/tutorial.md:82「复用节点自身没有 next」与 子任务_关闭公告 的写法）；闸门 next 末尾挂 通用-遮罩_无遮罩 作为恒命中出口，避免「遮罩已关掉、闸门不再命中」时子节点等 next 超时被判 node_failed（11:37 角斗场 / 12:03 领奖两处就是这样假失败）。"
     },
     "通用-遮罩_无遮罩": {
         "recognition": {
             "type": "DirectHit"
         },
         "action": "DoNothing",
-        "next_doc": "恒命中出口：六个遮罩子节点都不匹配（说明这一屏已经没有遮罩）时命中，自身无 next，结束 通用-遮罩处理 这层子流并回跳调用方。只在闸门的 next 里出现，不是 [JumpBack] 目标，因此不会像 P-080 那样死循环。"
+        "next_doc": "恒命中出口：七个遮罩子节点都不匹配（说明这一屏已经没有遮罩）时命中，自身无 next，结束 通用-遮罩处理 这层子流并回跳调用方。只在闸门的 next 里出现，不是 [JumpBack] 目标，因此不会像 P-080 那样死循环。"
     },
     "通用-遮罩_获得物品": {
         "recognition": {
@@ -788,6 +790,37 @@
             "通用-遮罩_留帧"
         ],
         "next_doc": "实测 2026-11-09：右上 (1010,120) 连点无效，中央 (640,400) 一次离页；角斗场白色 ▶ 是装饰，不点。"
+    },
+    "通用-遮罩_退出确认": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [
+                    420,
+                    240,
+                    460,
+                    240
+                ],
+                "expected": [
+                    "确认退出",
+                    "退出游戏"
+                ]
+            }
+        },
+        "timeout": 1000,
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "ui_mask_close",
+                "custom_action_param": {
+                    "preset": "exit_confirm"
+                }
+            }
+        },
+        "on_error": [
+            "通用-遮罩_留帧"
+        ],
+        "next_doc": "「确认退出？」= 多按一次返回触发的系统级退出确认（P-173 香川大典收尾踩坑）。只点「取消」中心 (555,404)（ui_common.MASK_SPECS.exit_confirm）；右侧 (723,404) 是「确定」，点了直接退游戏。实测帧 E:/MAA-screenshots/2026-11-24/通用UI/exit-confirm-164113.png：标题 (587,288,96,24) 0.952、取消 (532,391,47,27) 1.000、确定 (701,391,45,27) 1.000。"
     },
     "通用-遮罩_公告": {
         "recognition": {
@@ -872,6 +905,31 @@
             "通用-遮罩_留帧"
         ],
         "next_doc": "月卡/礼包/折扣包：只关右上 X，不勾选、不点购买。"
+    },
+    "通用-遮罩_促销礼包_星贸": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "ui_mask_probe",
+                "custom_recognition_param": {
+                    "preset": "promo_xingmao"
+                }
+            }
+        },
+        "timeout": 1000,
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "ui_mask_close",
+                "custom_action_param": {
+                    "preset": "promo_xingmao"
+                }
+            }
+        },
+        "on_error": [
+            "通用-遮罩_留帧"
+        ],
+        "next_doc": "P-231 星贸凭证 / DISCOUNT PACK 促销弹窗（2026-11-28 00:30 角斗场首页 20s reco_timeout）。双锚点 combo：标题 OCR「星贸凭证/DISCOUNTPACK」在 [430,100,440,180]（避开右上入口标签 星贸凭证[1068,146] 与左下商店卡[320,550]）+ 右上 X 模板 StartUp/ClosePromo.png 在 [900,55,362,200]，两者同时命中才算，因为单模板在「物品详情浮卡」帧同样 0.986 命中同一颗 X。动作只点 X 框中心（约 1112,144），绝不点「点击购买」[774,579] 或任何购买按钮。retries=0：点一次 + 复核标题消失，关不掉走 on_error → 通用-遮罩_留帧 → 通用-遮罩_报错 明确失败，禁止盲点第二次。挂在 通用-遮罩处理 next 里、且必须早于 通用-遮罩_公告（同帧 CloseAnnouncement.png 0.8933 会抢先命中）。"
     },
     "通用-遮罩_芯片仓库上限": {
         "recognition": {
@@ -975,7 +1033,7 @@
         "recognition": {
             "type": "TemplateMatch",
             "param": {
-                "template": "StartUp/chuji.png",
+                "template": "StartUp/chuji_core.png",
                 "roi": [
                     1094,
                     539,
@@ -991,7 +1049,7 @@
         "next": [
             "通用_主界面_邮箱"
         ],
-        "next_doc": "主界面静态锚点①：右下「出击」按钮（StartUp/chuji.png，与 首页_出击/香川大典_首页出击 同模板同 ROI）。不依赖背景动画冻结。"
+        "next_doc": "主界面静态锚点①：右下「出击」按钮（StartUp/chuji_core.png，与 首页_出击/香川大典_首页出击 同模板同 ROI）。不依赖背景动画冻结。"
     },
     "通用_主界面_邮箱": {
         "recognition": {
@@ -1011,7 +1069,7 @@
         "action": {
             "type": "DoNothing"
         },
-        "next_doc": "主界面静态锚点②：右上「邮箱」图标（Infrastructures/mail.png，与 领奖_进邮件 同模板同 ROI）。与①串联，两处都命中才认主界面。"
+        "next_doc": "主界面静态锚点②：右上「邮箱」图标（Infrastructures/mail.png，与 邮件领取_进邮件 同模板同 ROI）。与①串联，两处都命中才认主界面。"
     },
     "通用_回主界面_静态收口": {
         "next": [
@@ -1137,7 +1195,7 @@
                     194,
                     152
                 ],
-                "template": "StartUp/chuji.png"
+                "template": "StartUp/chuji_core.png"
             }
         },
         "action": {
@@ -1170,16 +1228,38 @@
         "action": {
             "type": "Click"
         },
+        "timeout": 10000,
         "post_wait_freezes": {
             "time": 1000,
             "threshold": 0.95
         },
+        "on_error": [
+            "活动选择_未确认"
+        ],
+        "next_doc": "P-104：活动入口识别或后续跳转超时时走 活动选择_未确认 明确失败，避免静默超时。",
         "$__mpe_code": {
             "position": {
                 "x": 652,
                 "y": 346
             }
         }
+    },
+    "活动选择_未确认": {
+        "recognition": "DirectHit",
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "task_fail",
+                "custom_action_param": {
+                    "reason": "未检测到活动入口，停止等待并回主界面收尾",
+                    "cleanup_entry": "通用_回主界面并结束"
+                }
+            }
+        },
+        "timeout": 10000,
+        "next": [],
+        "on_error": [],
+        "next_doc": "P-104：活动选择无入口时的明确失败出口（task_fail + 通用_回主界面并结束）；next/on_error 必须为空数组。"
     },
     "跳过首领演出动画": {
         "recognition": {
@@ -1246,6 +1326,7 @@
         "action": {
             "type": "Click"
         },
+        "timeout": 15000,
         "post_wait_freezes": {
             "time": 1000,
             "threshold": 0.95
@@ -1253,6 +1334,9 @@
         "next": [
             "活动选择",
             "[JumpBack]活动探索-右滑"
+        ],
+        "on_error": [
+            "活动选择_未确认"
         ],
         "$__mpe_code": {
             "position": {
@@ -1362,6 +1446,25 @@
             }
         }
     },
+    "通用-遮罩恢复_首页出击": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "ui_mask_probe",
+                "custom_recognition_param": {
+                    "preset": "any"
+                }
+            }
+        },
+        "max_hit": 1,
+        "timeout": 1000,
+        "action": "DoNothing",
+        "next": [
+            "[JumpBack]通用-遮罩处理",
+            "首页_出击"
+        ],
+        "next_doc": "P-231 首页_出击 的失败恢复口（首页_出击.on_error 指向这里）。为什么不是直接 on_error:[JumpBack]通用-遮罩处理：JumpBack 只会重扫父节点(首页_出击)的 next，不会重跑它的识别与点击，等于「没点出击就当作点了」——fail-open。所以这里用可重复识别的 DoNothing 节点接管：先按 any 探一次遮罩（命中→[JumpBack]通用-遮罩处理 关掉后回到本节点重扫 next），关完或本来就无遮罩 → 重扫 next 重新识别并点击 首页_出击，形成「遮罩→关闭→重试出击」的闭环。为什么不会死循环：①本节点自身不是 [JumpBack] 目标，父节点是 首页_出击（其 next 由 interface.json 注入、首项不是本节点），不存在 P-080 那种「回跳后父节点重扫又命中自己」；②max_hit=1：本节点第二次被引用时会被跳过，遮罩若关不掉走 通用-遮罩_留帧 → 通用-遮罩_报错 明确失败；③首页_出击 重新识别成功即正常往下走，不回到这里。触发条件补充（读 repos/MaaFramework/source/MaaFramework/Task/PipelineTask.cpp:83-88）：本 on_error 不只在「首页_出击 动作失败」时生效——当它的 next 列表（interface 注入的 模拟军演）扫描超时时，主循环同样会转去 node.on_error。现场 20040ms 的真实链路就是：chuji 命中(0.7325≥加载阈值0.7) → 点 (1182,624) 被促销弹窗吞掉 → 扫 next[模拟军演] 20s 扫不到 → Failed 名记在 pretask 首页_出击 上。"
+    },
     "首页_出击": {
         "recognition": {
             "type": "TemplateMatch",
@@ -1372,13 +1475,17 @@
                     176,
                     175
                 ],
-                "template": "StartUp/chuji.png"
+                "template": "StartUp/chuji_core.png"
             }
         },
         "action": {
             "type": "Click"
         },
+        "on_error": [
+            "通用-遮罩恢复_首页出击"
+        ],
         "next_doc": "Set in code.",
+        "focus": "P-273 2026-12-01：模板由 StartUp/chuji.png 换成 StartUp/chuji_core.png（clean 模板中心 84×40 裁片）。旧模板把「出击」按钮外圈的活动光环一起写进了图里，香川大典活动期实机帧只有 0.7865（阈值 0.8）→ 主页入口闸偶发四项全灭。新模板在 3 帧（带光环 2 + 常态 1）上 0.9868/0.9961/0.9954，命中框中心 (1182,624) 与旧模板一致，点击点不变。",
         "$__mpe_code": {
             "position": {
                 "x": 1212,

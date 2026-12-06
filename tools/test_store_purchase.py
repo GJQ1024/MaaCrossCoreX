@@ -1,5 +1,6 @@
 """Offline checks for name+price shelf resolution in store_purchase."""
 from pathlib import Path
+import json
 import sys
 
 
@@ -154,6 +155,90 @@ def test_scan_page_keeps_duplicate_names():
 
     assert len(shelf) == 2
     assert [(e["name"], e["price"]) for e in shelf] == [("数据协议", 10), ("数据协议", 30)]
+
+
+def _w(name, price, suffix=None, **kwargs):
+    """白名单条目（shelf 侧）；name_suffix 只配在白名单上，不配在 OCR 结果上。"""
+    item = entry(name, price, **kwargs)
+    if suffix:
+        item["name_suffix"] = suffix
+    return item
+
+
+def test_suffix_matches_any_prefix():
+    items = [{"name": "虫洞传说星尘"}]
+    shelf = [_w("虫洞传说星尘", 5000, "传说星尘")]
+    resolved = store._resolve_shelf(shelf, items)
+    assert names(resolved) == [("虫洞传说星尘", None, 5000)]
+
+
+def test_suffix_matches_le_quan_prefix():
+    # production 侧白名单带 name_suffix；OCR 只给货架名「乐团传说星尘」
+    items = [{"name": "乐团传说星尘"}]
+    shelf = [_w("虫洞传说星尘", 5000, "传说星尘")]
+    resolved = store._resolve_shelf(shelf, items)
+    assert names(resolved) == [("乐团传说星尘", None, 5000)]
+
+
+def test_suffix_requires_explicit_name_suffix():
+    # 白名单不配 name_suffix 就不放宽：传说星尘 不能命中 虫洞传说星尘
+    items = [{"name": "传说星尘"}]
+    shelf = [entry("虫洞传说星尘", 5000)]
+    assert store._resolve_shelf(shelf, items) == []
+
+
+def test_suffix_does_not_match_currency_suffix():
+    # 生产形状：券类白名单条目**不配** name_suffix，所以 罕见星尘 不能命中 罕见星尘券x20
+    items = [{"name": "罕见星尘"}]
+    shelf = [entry("罕见星尘券x20", 100)]
+    assert store._resolve_shelf(shelf, items) == []
+
+
+def test_suffix_is_applied_to_shelf_name_not_whitelist_name():
+    # 白名单名自带后缀时，后缀必须比在 OCR 货架名上：券类不能被当成星尘买入
+    items = [{"name": "传说星尘券x5"}]
+    shelf = [_w("虫洞传说星尘", 5000, "传说星尘")]
+    assert store._resolve_shelf(shelf, items) == []
+
+
+def test_suffix_legend_does_not_match_rare_entry():
+    items = [{"name": "乐团传说星尘"}]
+    shelf = [_w("虫洞罕见星尘", 5000, "罕见星尘")]
+    assert store._resolve_shelf(shelf, items) == []
+
+
+def test_one_per_item_dedupes_two_prefixes_of_same_item():
+    # 同屏 乐团传说星尘 + 虫洞传说星尘 都命中同一条目：一轮只买 1 件
+    resolved = [
+        (0, {"name": "虫洞传说星尘"}, entry("乐团传说星尘", 5000, col=0)),
+        (0, {"name": "虫洞传说星尘"}, entry("虫洞传说星尘", 5000, col=1)),
+    ]
+    picked = store._one_per_item(resolved, set())
+    assert len(picked) == 1
+
+
+def test_one_per_item_skips_already_bought_item():
+    resolved = [(0, {"name": "虫洞传说星尘"}, entry("虫洞传说星尘", 5000))]
+    assert store._one_per_item(resolved, {0}) == []
+
+
+def test_whitelist_mirror_uses_name_suffix():
+    data = json.loads((ROOT / "config" / "purchase_whitelist.json").read_text(encoding="utf-8"))
+    items = {item["name"]: item for item in data["stores"]["mirror_shop"]["items"]}
+    assert items["虫洞传说星尘"]["name_suffix"] == "传说星尘"
+    assert items["虫洞罕见星尘"]["name_suffix"] == "罕见星尘"
+    # 只有两条星尘放宽前缀，券类不放宽（否则 罕见星尘券x20 会被当成 罕见星尘）
+    assert not items["传说星尘券x5"].get("name_suffix")
+    assert not items["罕见星尘券x20"].get("name_suffix")
+
+
+def test_interface_mirror_cases_match_whitelist_names():
+    # 面板 case 名必须与白名单 name 完全一致（_enabled_items 取交集；只改一侧会静默不买）
+    whitelist = json.loads((ROOT / "config" / "purchase_whitelist.json").read_text(encoding="utf-8"))
+    known = {item["name"] for item in whitelist["stores"]["mirror_shop"]["items"]}
+    interface = json.loads((ROOT / "assets" / "interface.json").read_text(encoding="utf-8"))
+    cases = [case["name"] for case in interface["option"]["镜像竞技兑换_物品选择"]["cases"]]
+    assert set(cases) <= known
 
 
 def main():

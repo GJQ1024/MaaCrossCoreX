@@ -3,20 +3,40 @@
         "action": "Custom",
         "custom_action": "limited_trade_setup",
         "next": [
-            "限时贸易_资源前",
             "[JumpBack]子任务_关闭公告",
-            "Buyit",
-            "LimitedStoreReady",
-            "time_limited",
-            "Shop1",
+            "限时贸易_资源前",
             "[JumpBack]子任务_进入首页"
-        ]
+        ],
+        "next_doc": "2026-11-22 P-143 R2：入口只留「先关公告 → 拍资源快照 → 失败回首页」。原先并列在 DirectHit 之后的 Buyit/LimitedStoreReady/time_limited/Shop1 是死代码，且四个全是整屏 OCR 点击，已随分流整体搬到 限时贸易_落地页闸"
     },
     "限时贸易_资源前": {
         "recognition": "DirectHit",
         "action": "Custom",
         "custom_action": "resource_stats",
         "custom_action_param": { "task": "ShopPurchase", "phase": "before" },
+        "next": ["限时贸易_落地页闸"],
+        "next_doc": "2026-11-15 资源统计接入：进限时贸易所前在主界面拍资源快照；2026-11-22 P-143 R2：快照之后唯一出口是本任务私有的真识别落地页闸，本节点不再承担分流"
+    },
+    "限时贸易_落地页闸": {
+        "recognition": "OCR",
+        "expected": [
+            "^限时贸易所$",
+            "^万物贸易所$",
+            "^补给站$",
+            "^基地$",
+            "^任务$",
+            "^编队$"
+        ],
+        "roi": [
+            40,
+            560,
+            1200,
+            160
+        ],
+        "pre_wait_freezes": { "time": 1000, "threshold": 0.95 },
+        "timeout": 8000,
+        "action": "DoNothing",
+        "focus": "落地页确认：只认底栏/侧栏上的确定性文字锚点（主界面 基地/任务/编队/补给站，商店页 补给站/限时贸易所/万物贸易所），一面都认不到就 fail，绝不盲点",
         "next": [
             "[JumpBack]子任务_关闭公告",
             "Buyit",
@@ -25,7 +45,37 @@
             "Shop1",
             "[JumpBack]子任务_进入首页"
         ],
-        "next_doc": "2026-11-15 资源统计接入：进限时贸易所前在主界面拍资源快照"
+        "on_error": [
+            "限时贸易_落地页未确认"
+        ],
+        "next_doc": "2026-11-22 P-143 R2：P-143 分流器整改第一刀，原 限时贸易_资源前 的六项盲分流整体搬到这里，改由真识别承接。ROI 取底栏带 y=560..720 / x=40..1240，实帧实测（1280x720）：主界面 基地(608,667) 任务(696,668) 编队(782,668) 补给站(1034,667) 全在带内命中；限时贸易所页 限时贸易所(96,585) 万物贸易所(93,663) 命中；补给站商店页 补给站(94,582) 万物贸易所 命中。负样本全 MISS：编队页(只有 推荐战力/入场券/开始行动)、战斗页、关卡列表、主线地图、角斗场三页(含 前编队，故 expected 一律锚定式 ^词$)。补给站 是唯一跨面重复的词，其余各面唯一词负责区分页面"
+    },
+    "限时贸易_落地页未确认": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "task_fail",
+        "custom_action_param": {
+            "reason": "限时贸易：未认到限时贸易所/补给站/主界面任一面，拒绝盲点",
+            "cleanup_entry": "通用_回主界面并结束"
+        },
+        "timeout": 10000,
+        "focus": "落地页闸的唯一失败出口：一个页面锚点都没认到时中止整个任务并留帧，绝不再往下盲点",
+        "next": [],
+        "on_error": [],
+        "next_doc": "2026-11-22 P-143 R2：gate 的 on_error 终点，task_fail 先跑 cleanup_entry 回主界面再返回 False"
+    },
+    "限时贸易_商店统计": {
+        "recognition": "OCR",
+        "expected": ["^限时贸易所$"],
+        "roi": [250,60,240,100],
+        "action": "Custom",
+        "custom_action": "shop_page_stats",
+        "custom_action_param": { "page": "限时贸易所" },
+        "next": [
+            "限时贸易_读取星币",
+            "限时贸易所购买_完成"
+        ],
+        "next_doc": "P-174/P-175：进店先统计本页顶部货币与底部刷新倒计时；统计失败只告警留帧，不阻断购买"
     },
     "LimitedStoreReady": {
         "recognition": "OCR",
@@ -39,10 +89,7 @@
             100
         ],
         "action": "DoNothing",
-        "next": [
-            "限时贸易_读取星币",
-            "限时贸易所购买_完成"
-        ],
+        "next": ["限时贸易_商店统计"],
         "$__mpe_code": {
             "position": {
                 "x": 320,
@@ -56,10 +103,10 @@
             "补给站"
         ],
         "roi": [
-            0,
-            0,
-            0,
-            0
+            940,
+            600,
+            180,
+            110
         ],
         "action": "Click",
         "post_delay": 2500,
@@ -73,7 +120,7 @@
         "expected": [
             "限时贸易所"
         ],
-        "roi": [0, 0, 0, 0],
+        "roi": [60, 552, 160, 70],
         "action": "Click",
         "post_delay": 2000,
         "next": [
@@ -114,7 +161,8 @@
         "recognition": "OCR",
         "roi": [0, 0, 0, 0],
         "expected": [],
-        "action": "DoNothing"
+        "action": "DoNothing",
+        "next_doc": "2026-11-24 P-168：expected 留空=整屏全量取字，白名单过滤/售罄/价格判定都在 agent 本地做"
     },
     "限时贸易_扫描两页商品": {
         "action": "Custom",
@@ -133,12 +181,28 @@
     },
     "限时贸易_购买分派": {
         "next": [
-            "限时贸易_余额复检",
-            "Buy_something",
-            "限时贸易_返回第一页",
+            "限时贸易_商品定位失败",
             "限时贸易所购买_无可购完成",
-            "限时贸易所购买_完成"
-        ]
+            "限时贸易所购买_完成",
+            "限时贸易_返回第一页",
+            "限时贸易_余额复检",
+            "Buy_something"
+        ],
+        "next_doc": "2026-11-24 P-168：连续 5 次定位不到待购商品时置 locate_failed，先于余额复检命中并 task_fail，不再静默成功；2026-11-24 P-192：把「无可购完成/完成/返回第一页」三条终态判据排到余额复检之前 —— 旧顺序里 DirectHit 的余额复检永远先命中，本页待购清空后仍进 Buy_something 干等 20s 超时，失败再冒泡到余额充足，把买成功的任务判失败并谎报「余额未确认」。再把「无可购完成」放回「完成」之前：done 判据在 stage=first 且 pending 空时也命中，若排在前面会把「本来就一件都不该买」报成完成，丢掉 no_items 的语义（tools/test_limited_trade.py 有断言守着）"
+    },
+    "限时贸易_商品定位失败": {
+        "recognition": "Custom",
+        "custom_recognition": "limited_trade_state",
+        "custom_recognition_param": {"expected": "locate_failed"},
+        "action": "Custom",
+        "custom_action": "task_fail",
+        "custom_action_param": {
+            "reason": "限时贸易：连续5次无法定位待购商品，已留帧待诊断",
+            "cleanup_entry": "通用_回主界面并结束"
+        },
+        "next": [],
+        "on_error": [],
+        "next_doc": "2026-11-24 P-168：定位失败必须走失败出口（留帧 + diag.fail），不许清空 pending 后当没东西可买"
     },
     "限时贸易_余额复检": {
         "recognition": "DirectHit",
@@ -174,21 +238,50 @@
             "Buy_something"
         ],
         "on_error": [
-            "限时贸易_余额未确认"
+            "限时贸易_失败归因"
         ],
-        "next_doc": "2026-11-04 余额阳性确认：只有读到余额且不低于下限才允许购买"
+        "next_doc": "2026-11-04 余额阳性确认：只有读到余额且不低于下限才允许购买；2026-11-24 P-192：失败出口改为先归因（本次余额读到了就是购买链路失败，读不到才是余额未确认），不再一律谎报余额未确认"
     },
     "限时贸易_余额未确认": {
+        "recognition": "Custom",
+        "custom_recognition": "limited_trade_state",
+        "custom_recognition_param": {"expected": "coin_unconfirmed"},
+        "action": "Custom",
+        "custom_action": "task_fail",
+        "custom_action_param": {
+            "reason": "限时贸易：本次余额读取失败或未初始化，无法确认余额不低于下限，拒绝购买",
+            "cleanup_entry": "通用_回主界面并结束"
+        },
+        "next": [],
+        "on_error": [
+            "限时贸易_购买链路失败"
+        ],
+        "next_doc": "2026-11-04 付费闸只允许朝「不买」方向失败：task_fail 先回主界面再返回 False；2026-11-24 P-192：判据从 DirectHit 改成阳性「本次没读到余额」，余额读到了就不再赖这条出口；判据也不成立时落到购买链路失败，保证任何失败路径都有明确 task_fail 原因，不静默"
+    },
+    "限时贸易_失败归因": {
+        "recognition": "Custom",
+        "custom_recognition": "limited_trade_state",
+        "custom_recognition_param": {"expected": "purchase_gate_ok"},
+        "action": "DoNothing",
+        "next": [
+            "限时贸易_购买链路失败"
+        ],
+        "on_error": [
+            "限时贸易_余额未确认"
+        ],
+        "next_doc": "2026-11-24 P-192：余额充足之后的失败要分清「本次余额没读到」还是「购买链路自己失败」。用阳性判据 purchase_gate_ok（本次读到余额且不低于下限）分流，不再用 DirectHit 盲分流（§23 硬规则 1）；判据不成立时落回余额未确认"
+    },
+    "限时贸易_购买链路失败": {
         "recognition": "DirectHit",
         "action": "Custom",
         "custom_action": "task_fail",
         "custom_action_param": {
-            "reason": "限时贸易：余额既未确认低于下限也未确认充足，拒绝购买",
+            "reason": "限时贸易：余额已确认充足，但购买链路失败（待购商品定位不到／购买按钮没点通），已留帧",
             "cleanup_entry": "通用_回主界面并结束"
         },
         "next": [],
         "on_error": [],
-        "next_doc": "2026-11-04 付费闸只允许朝「不买」方向失败：task_fail 先回主界面再返回 False"
+        "next_doc": "2026-11-24 P-192：购买链路失败必须报购买链路失败，不许冒泡成「余额未确认」"
     },
     "Buy_something": {
         "recognition": "Custom",
@@ -196,7 +289,29 @@
         "custom_recognition_param": {"expected": "item"},
         "action": "Click",
         "post_delay": 1000,
-        "next": "Buyit"
+        "on_error": [
+            "限时贸易_购买分派"
+        ],
+        "next": "限时贸易_购买确认核对"
+    },
+    "限时贸易_购买确认核对": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "limited_trade_setup",
+        "custom_action_param": {"operation": "verify_purchase_confirm"},
+        "next": [
+            "Buyit"
+        ],
+        "on_error": [
+            "限时贸易_购买确认取消"
+        ],
+        "next_doc": "2026-11-26 P-168：点商品卡后先核对购买确认弹窗的商品全名/售价与计划项（name+price）一致，一致才允许 Buyit 点「购买」；不一致/售价读不到则点弹窗右上角 X 取消并跳过这一件。实机证据：.tmp/verify-1126/cases/limited-ONE/20261126-012100/film/0016_012146.png（计划 R4精力芯片箱，弹窗实为 R5精力芯片箱 108000），两次共误花 228000 星币"
+    },
+    "限时贸易_购买确认取消": {
+        "recognition": "DirectHit",
+        "action": "DoNothing",
+        "next": "限时贸易_购买分派",
+        "next_doc": "2026-11-26 P-168：确认弹窗与计划不符已点 X 取消，回到购买分派继续处理清单里的下一件（不整任务失败）"
     },
     "限时贸易_返回第一页": {
         "recognition": "Custom",
@@ -213,10 +328,10 @@
             "^购买$"
         ],
         "roi": [
-            0,
-            0,
-            0,
-            0
+            810,
+            495,
+            160,
+            80
         ],
         "action": "Click",
         "post_delay": 1000,

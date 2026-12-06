@@ -11,6 +11,10 @@
 - 识别不到按钮（BOSS 演出中/HUD 未出现）：**不是失败**，继续抓帧等待；
   总预算 >=60s（CONFIRM_BUDGET_SEC），预算内 HUD 出现即回到上面两条。
   只有预算耗尽后依然既判不到开态、也点不到按钮才判失败。
+- 结算页（战斗胜利/战斗失败）：等待 HUD 期间同时判，「战斗已结束」就立刻放行
+  （不点、不失败），让主链去点结算页。2026-11-29 真机：11:51:13 屏幕已是
+  「战斗胜利」，仍在 11:52:16、11:53:22 各空等 65 秒——结算页上没有 HUD，
+  颜色与 AutoOff 判据永远不可能成立，不判结算页就只能耗到预算耗尽。
 
 HUD 首现时刻通过 HUD_FIRST_SEEN 暴露给 agent 侧 60s 战斗看门狗
 （arena_pipeline.py: page:battle_timeout）。
@@ -120,9 +124,21 @@ CONFIRM_FRAME_GAP_SEC = 0.4
 IDLE_FRAME_GAP_SEC = 1.0
 # 总等待预算（秒）：必须 >=60，覆盖「演出关闭后仍需加载」的最坏情况
 CONFIRM_BUDGET_SEC = 65.0
+SETTLE_LOG_GAP_SEC = 5.0      # 结算页日志节流（同一次结算最多 5 秒刷一行）
 CLICK_SETTLE_SEC = 0.9
 # 最多点击次数：复核仍关态时只允许再点一次，防止在错误页连点
 MAX_CLICKS = 2
+
+# 结算页判据：ROI 与文案同 pipeline 模拟军演.json 的 ArenaResult/ArenaDefeat
+# （[13,13,400,147]「战斗胜利」/ [42,39,332,92]「战斗失败」）。
+# 阈值 0.6：真帧离线复测 胜利页「战斗胜利」0.986/0.978，而 12 帧战斗中帧
+# （左上角是波次/操作 HUD）对这两个 ROI 一条命中都没有——留足余量。
+SETTLE_NODE = "战斗_结算页判读"
+SETTLE_THRESHOLD = 0.6
+SETTLE_ROIS = (
+    ("victory", ("战斗胜利",), (13, 13, 400, 147)),
+    ("defeat", ("战斗失败",), (42, 39, 332, 92)),
+)
 
 # 战斗 HUD 首次出现（time.monotonic）；供 arena_pipeline 的 60s 看门狗起算。
 HUD_FIRST_SEEN = None
@@ -143,6 +159,23 @@ def _mark_hud_seen() -> None:
     global HUD_FIRST_SEEN
     if HUD_FIRST_SEEN is None:
         HUD_FIRST_SEEN = time.monotonic()
+
+
+_SETTLE_LOGGED = None
+
+
+def _log_settle(kind, clicked):
+    """结算页日志节流：同一次结算只按 5 秒一档打，避免热循环刷屏。"""
+    global _SETTLE_LOGGED
+    now = time.monotonic()
+    if _SETTLE_LOGGED is not None and now - _SETTLE_LOGGED < SETTLE_LOG_GAP_SEC:
+        return
+    _SETTLE_LOGGED = now
+    log.info(
+        "战斗已结束（%s 结算页命中）：本闸不再等自动战斗 HUD，交给主链结算节点去点"
+        "（已点击 %d 次，HUD 首现=%s）",
+        kind, clicked, HUD_FIRST_SEEN,
+    )
 
 
 class CombatAutoStateRecognition(CustomRecognition):
@@ -166,6 +199,18 @@ class CombatAutoStateRecognition(CustomRecognition):
         on_streak = 0
         off_streak = 0
         while True:
+            # 结算页优先判：战斗一结束 HUD 就没了，再按 HUD 判据等下去只会把
+            # 65 秒预算耗光（2026-11-29 真机连等两轮 130 秒）。命中即正常放行，
+            # 不点、不 fail，让主链去点结算页。
+            settle = self._settle_page(context, image)
+            if settle is not None:
+                # 结算页命中 → 本闸返回 None（不认领命中）。认领会让 [JumpBack] 每 0.5 秒
+                # 命中一次、主链永远轮不到结算节点，2026-11-29 12:31 真机就是这样热循环
+                # 48 秒（日志同一条刷了 90+ 次）。改由主链的结算节点（OCR「战斗胜利」）去点。
+                kind, settle_box = settle
+                _log_settle(kind, clicked)
+                return None
+
             metrics = self._amber_metrics(image)
             amber = metrics["count"]
             # HUD 首现沿用旧的「琥珀计数进入区间」口径，看门狗计时不受形状判据影响。
@@ -413,6 +458,44 @@ class CombatAutoStateRecognition(CustomRecognition):
                     "w": xs_max - xs_min + 1, "h": ys_max - ys_min + 1,
                 })
         return comps
+
+    def _settle_page(self, context, image):
+        """判「战斗胜利/战斗失败」结算页：命中返回 (kind, box)，否则 None。
+
+        为什么要在纠正闸里掺这一条：结算页上根本没有自动战斗 HUD，颜色与 AutoOff
+        判据永远不成立，只会把 65 秒预算耗完（2026-11-29 11:51–11:53 连吃两轮）。
+        判读失败（识别节点异常）只记 warning 继续等 HUD，不让判读本身把闸带崩。
+        """
+        h, w = image.shape[:2]
+        sx, sy = w / 1280.0, h / 720.0
+        for kind, words, roi in SETTLE_ROIS:
+            x, y, rw, rh = roi
+            scaled = [
+                int(x * sx),
+                int(y * sy),
+                max(1, int(rw * sx)),
+                max(1, int(rh * sy)),
+            ]
+            try:
+                rd = context.run_recognition(
+                    SETTLE_NODE,
+                    image,
+                    pipeline_override={
+                        SETTLE_NODE: {
+                            "recognition": "OCR",
+                            "expected": list(words),
+                            "roi": scaled,
+                            "threshold": SETTLE_THRESHOLD,
+                            "rate_limit": 0,
+                        }
+                    },
+                )
+            except Exception:  # noqa: BLE001 - 判读失败不该把纠正闸带崩
+                log.warning("结算页判读失败（%s）", kind, exc_info=True)
+                continue
+            if getattr(rd, "hit", False) and getattr(rd, "best_result", None) is not None:
+                return kind, tuple(rd.best_result.box)
+        return None
 
     def _match_off(self, context, image):
         x, y, w, h = self._roi_box(image)
