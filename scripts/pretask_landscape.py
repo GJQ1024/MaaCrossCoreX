@@ -989,7 +989,7 @@ def main() -> int:
     if info.get("png_diag"):
         log(f"png 诊断：{info['png_diag']}")
     if info.get("frame_parse_failed"):
-        log("建议：帧数据解析失败，请检查模拟器渲染状态、重启模拟器实例或查看上方诊断头部信息")
+        log("建议：帧数据解析失败（常见原因：MuMu 模拟器开启了「后台应用保活」导致退后台后停止渲染/黑屏空帧），请关闭 MuMu 的「后台应用保活」、保持模拟器前台渲染，或重启模拟器实例后再试")
     else:
         log(f"建议：{device_judge.baseline_hint()}")
     log(f"详情：{info}")

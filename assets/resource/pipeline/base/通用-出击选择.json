@@ -1,9 +1,24 @@
 {
     "出击任务列表": {
+        "recognition": "Or",
+        "any_of": [
+            "出击",
+            "出击-重新执行"
+        ],
+        "action": "DoNothing",
+        "timeout": 8000,
+        "pre_wait_freezes": {
+            "time": 400,
+            "threshold": 0.95
+        },
         "next": [
             "出击",
             "出击-重新执行"
-        ]
+        ],
+        "on_error": [
+            "出击任务列表_未确认"
+        ],
+        "next_doc": "2026-12-06 P-143：由隐式 DirectHit 多出口改为 Or 真识别页闸，必须识别到主页「出击」或「返回主页.png」才分流，全缺失则 fail-closed"
     },
     "出击-重新执行": {
         "recognition": "TemplateMatch",
@@ -171,10 +186,47 @@
         "duration": 600,
         "post_delay": 800,
         "next": [
+            "每日探索_芯片关卡查找_页闸"
+        ],
+        "on_error": [
+            "通用-返回主页"
+        ],
+        "next_doc": "2026-12-06 P-143：滑动归顶后单出口进真 OCR 识别页闸，不再在 DirectHit 节点盲分流"
+    },
+    "每日探索_芯片关卡查找_页闸": {
+        "recognition": "OCR",
+        "expected": [
+            "第.+层",
+            "开采",
+            "磨砺",
+            "解析",
+            "拾遗",
+            "芯片",
+            "嵌合",
+            "探索"
+        ],
+        "roi": [
+            790,
+            90,
+            350,
+            535
+        ],
+        "threshold": 0.2,
+        "pre_wait_freezes": {
+            "time": 500,
+            "threshold": 0.95
+        },
+        "timeout": 8000,
+        "action": "DoNothing",
+        "focus": "芯片关卡查找页闸：必须认到右侧芯片关卡列表卡片文案才允许查找点击或继续下滑",
+        "next": [
             "每日探索_芯片关卡查找",
             "每日探索_芯片列表下滑"
         ],
-        "next_doc": "2026-11-02 横滑锚点改造：begin/end 由绝对像素 [965,210]/[965,590] 改为引用 芯片卡片识别 节点，向下拖 380px 把列表拉回原位（等效原 y 210→590）"
+        "on_error": [
+            "通用-返回主页"
+        ],
+        "next_doc": "2026-12-06 P-143：承接 每日探索_芯片列表归顶 / 每日探索_芯片列表下滑 的双分支，先真 OCR 认面再查找或继续下滑"
     },
     "每日探索_芯片关卡查找": {
         "recognition": "OCR",
@@ -214,10 +266,12 @@
         "duration": 600,
         "post_delay": 700,
         "next": [
-            "每日探索_芯片关卡查找",
-            "每日探索_芯片列表下滑"
+            "每日探索_芯片关卡查找_页闸"
         ],
-        "next_doc": "2026-11-02 横滑锚点改造：begin/end 由绝对像素 [965,555]/[965,250] 改为引用 芯片卡片识别 节点，向上拖 305px 让列表往下翻（等效原 y 555→250）"
+        "on_error": [
+            "通用-返回主页"
+        ],
+        "next_doc": "2026-12-06 P-143：下滑后单出口进真 OCR 识别页闸，不再在 DirectHit 节点盲分流"
     },
     "每日探索_第几层": {
         "recognition": "OCR",
@@ -251,9 +305,19 @@
         "max_hit": 3,
         "action": "Swipe",
         "begin": true,
-        "begin_offset": [-80, 220, 0, 0],
+        "begin_offset": [
+            -80,
+            220,
+            0,
+            0
+        ],
         "end": true,
-        "end_offset": [-80, 0, 0, 0],
+        "end_offset": [
+            -80,
+            0,
+            0,
+            0
+        ],
         "duration": 600,
         "post_delay": 800,
         "next": [
@@ -273,14 +337,37 @@
         "max_hit": 3,
         "action": "Swipe",
         "begin": true,
-        "begin_offset": [-80, -220, 0, 0],
+        "begin_offset": [
+            -80,
+            -220,
+            0,
+            0
+        ],
         "end": true,
-        "end_offset": [-80, 0, 0, 0],
+        "end_offset": [
+            -80,
+            0,
+            0,
+            0
+        ],
         "duration": 600,
         "post_delay": 800,
         "next": [
             "每日探索_第几层",
             "每日探索_第几层_上滑"
         ]
+    },
+    "出击任务列表_未确认": {
+        "recognition": "DirectHit",
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "task_fail",
+                "custom_action_param": {
+                    "reason": "出击任务列表：未识别到主页「出击」或「返回主页」锚点，拒绝盲分流"
+                }
+            }
+        },
+        "next_doc": "2026-12-06 P-143：出击任务列表页闸全缺失时的明确失败终端"
     }
 }

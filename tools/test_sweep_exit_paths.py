@@ -45,7 +45,8 @@ LIST_FALLBACK = "扫荡成功-已回关卡列表"
 
 # 允许本轮改动的节点：扫荡结束（扩终态识别）、扫荡成功-检查（补兜底 next）、新增兜底节点；
 # P-285：收窄 扫荡成功 / 扫荡成功-检查 的 ROI 与 expected 以隔离扫荡配置弹窗标题「■ 扫荡」。
-ALLOWED_CHANGED = {SWEEP_DONE, SWEEP_CHECK, SWEEP_OK}
+# 每日探索扫荡成功页停驻修复：将 扫荡成功 提前至 每日探索_芯片仓库上限确认 之前，并将 扫荡成功/扫荡成功-检查 pre_wait_freezes 收窄为标题 ROI 500ms。
+ALLOWED_CHANGED = {SWEEP_DONE, SWEEP_CHECK, SWEEP_OK, "开启加成", "开始战斗"}
 ALLOWED_ADDED = {LIST_FALLBACK}
 
 # 实机帧上量出来的文字框（1280x720 管道坐标，x, y, w, h）。

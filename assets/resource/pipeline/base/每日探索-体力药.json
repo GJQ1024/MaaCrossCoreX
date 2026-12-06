@@ -15,9 +15,24 @@
         "custom_action": "daily_stamina",
         "custom_action_param": { "operation": "prepare" },
         "pre_wait_freezes": { "time": 800, "threshold": 0.95 },
-        "next": ["每日探索_计划结束收尾", "每日探索_待使用体力药", "扫荡"],
+        "next": ["每日探索_体力药准备_页闸"],
         "on_error": ["通用-返回主页"],
+        "next_doc": "2026-12-06 P-143：准备完成后单出口进真 OCR 识别页闸，不再在 DirectHit 节点盲分流",
         "$__mpe_code": { "position": { "x": 100, "y": 100 } }
+    },
+    "每日探索_体力药准备_页闸": {
+        "recognition": "OCR",
+        "expected": ["开始战斗", "扫荡", "\\d+/\\d+"],
+        "roi": [750, 20, 520, 650],
+        "threshold": 0.2,
+        "pre_wait_freezes": { "time": 500, "threshold": 0.95 },
+        "timeout": 8000,
+        "action": "DoNothing",
+        "focus": "每日探索体力药准备页闸：必须认到关卡详情页按钮/体力锚点才允许分流；全缺失直接 task_fail",
+        "next": ["每日探索_计划结束收尾", "每日探索_待使用体力药", "扫荡"],
+        "on_error": ["每日探索_体力药_页闸未确认"],
+        "next_doc": "2026-12-06 P-143：承接原 每日探索_体力药准备 的 3 分支，先真 OCR 认面再按原顺序分流",
+        "$__mpe_code": { "position": { "x": 250, "y": 100 } }
     },
     "每日探索_计划结束收尾": {
         "recognition": "Custom",
@@ -99,8 +114,24 @@
         "action": "Click",
         "target": [800, 480, 4, 4],
         "post_delay": 1200,
-        "next": ["每日探索_体力药使用结果", "每日探索_点外边缘_一下"],
+        "next": ["每日探索_体力药确认后_页闸"],
+        "on_error": ["每日探索_体力药_页闸未确认"],
+        "next_doc": "2026-12-06 P-143：点击确认后单出口进真 OCR 识别页闸，不再在 DirectHit 节点盲分流",
         "$__mpe_code": { "position": { "x": 1800, "y": 200 } }
+    },
+    "每日探索_体力药确认后_页闸": {
+        "recognition": "OCR",
+        "expected": ["点击空白处继续", "燃料补给", "取消", "确认"],
+        "roi": [180, 90, 920, 560],
+        "threshold": 0.2,
+        "pre_wait_freezes": { "time": 500, "threshold": 0.95 },
+        "timeout": 8000,
+        "action": "DoNothing",
+        "focus": "每日探索体力药确认后页闸：必须认到使用结果弹窗或燃料补给弹窗锚点才允许分流；全缺失直接 task_fail",
+        "next": ["每日探索_体力药使用结果", "每日探索_点外边缘_一下"],
+        "on_error": ["每日探索_体力药_页闸未确认"],
+        "next_doc": "2026-12-06 P-143：承接原 每日探索_确认使用体力药 的双分支，先真 OCR 认面再判定结果或点外边缘",
+        "$__mpe_code": { "position": { "x": 1950, "y": 200 } }
     },
     "每日探索_体力药使用结果": {
         "recognition": "OCR",
@@ -131,19 +162,34 @@
     "每日探索_点外边缘_三下": {
         "recognition": {"type": "DirectHit", "param": {"roi": [1120, 360, 4, 4]}},
         "action": "Click",
-
         "post_delay": 900,
-        "next": ["每日探索_已回到关卡页", "每日探索_点外边缘_继续"],
+        "next": ["每日探索_点外边缘_页闸"],
+        "on_error": ["通用-返回主页"],
+        "next_doc": "2026-12-06 P-143：点外边缘三下后单出口进真 OCR 识别页闸，不再在 DirectHit 节点盲分流",
         "$__mpe_code": { "position": { "x": 2450, "y": 60 } }
+    },
+    "每日探索_点外边缘_页闸": {
+        "recognition": "OCR",
+        "expected": ["开始战斗", "扫荡", "燃料补给", "取消", "确认", "点击空白处继续"],
+        "roi": [180, 20, 1090, 680],
+        "threshold": 0.2,
+        "pre_wait_freezes": { "time": 500, "threshold": 0.95 },
+        "timeout": 8000,
+        "action": "DoNothing",
+        "focus": "每日探索点外边缘页闸：必须认到关卡页或未关闭的燃料补给/结果弹窗锚点才允许回关卡或继续点外边缘",
+        "next": ["每日探索_已回到关卡页", "每日探索_点外边缘_继续"],
+        "on_error": ["通用-返回主页"],
+        "next_doc": "2026-12-06 P-143：承接原 每日探索_点外边缘_三下 / 每日探索_点外边缘_继续 的双分支，先真 OCR 认面再决定回关卡或继续点外边缘",
+        "$__mpe_code": { "position": { "x": 2550, "y": 60 } }
     },
     "每日探索_点外边缘_继续": {
         "recognition": {"type": "DirectHit", "param": {"roi": [1120, 360, 4, 4]}},
         "action": "Click",
-
         "post_delay": 900,
-        "next": ["每日探索_已回到关卡页", "每日探索_点外边缘_继续"],
+        "next": ["每日探索_点外边缘_页闸"],
         "timeout": 6000,
         "on_error": ["通用-返回主页"],
+        "next_doc": "2026-12-06 P-143：继续点外边缘后单出口回 每日探索_点外边缘_页闸，不再自身盲分流",
         "$__mpe_code": { "position": { "x": 2650, "y": 60 } }
     },
     "每日探索_已回到关卡页": {
@@ -199,5 +245,20 @@
         "next": ["每日探索_按次数扫荡"],
         "on_error": ["通用-返回主页"],
         "$__mpe_code": { "position": { "x": 2700, "y": 100 } }
+    },
+    "每日探索_体力药_页闸未确认": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "task_fail",
+        "custom_action_param": {
+            "reason": "每日探索体力药：未认到关卡详情页/燃料补给弹窗/使用结果弹窗锚点，拒绝盲点",
+            "cleanup_entry": "通用-返回主页"
+        },
+        "timeout": 10000,
+        "focus": "每日探索体力药页闸失败出口：未知页面直接 task_fail 回主界面并留帧，不盲试",
+        "next": [],
+        "on_error": [],
+        "next_doc": "2026-12-06 P-143：每日探索_体力药准备_页闸 / 每日探索_体力药确认后_页闸 的 on_error 终点",
+        "$__mpe_code": { "position": { "x": 1950, "y": 380 } }
     }
 }

@@ -172,12 +172,13 @@ class ChannelResourceBundleTest(unittest.TestCase):
 
     def test_10_shutdown_overlay_next(self) -> None:
         for relative in (OFFICIAL_SHUTDOWN, BILIBILI_SHUTDOWN):
-            for name in ("关闭游戏", "关闭游戏_停止"):
-                node_ = node(relative, name)
-                self.assertEqual(SHUTDOWN_NEXT, node_.get("next"), relative + " 的 " + name + " next 必须指回收尾节点")
+            self.assertEqual(SHUTDOWN_NEXT, node(relative, "关闭游戏").get("next"), relative + " 的 关闭游戏 next 必须指回收尾节点")
+            stop_node = node(relative, "关闭游戏_停止")
+            self.assertEqual(["关闭游戏_并关闭模拟器"], stop_node.get("next"), relative + " 的 关闭游戏_停止 next 必须指回关闭模拟器分支")
+            self.assertEqual(["关闭游戏_仅关闭游戏"], stop_node.get("on_error"), relative + " 的 关闭游戏_停止 on_error 必须兜底仅关闭游戏分支")
             self.assertEqual(
                 2000,
-                node(relative, "关闭游戏_停止").get("post_delay"),
+                stop_node.get("post_delay"),
                 relative + " 的 关闭游戏_停止 应保留 post_delay 2000（等应用退干净）",
             )
 

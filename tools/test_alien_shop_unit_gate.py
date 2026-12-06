@@ -200,7 +200,15 @@ class PipelineWiringTest(unittest.TestCase):
         self.assertEqual(node["action"], "Custom")
         self.assertEqual(node.get("custom_action"), "alien_shop_dispatch")
         self.assertGreaterEqual(node.get("max_hit", 0), 4, "一件一命中，至少够买 4 件")
-        self.assertEqual(node["next"], [
+        self.assertEqual(node["next"], ["异星灰域_分派结果闸"])
+        gate = self.pipeline["异星灰域_分派结果闸"]
+        self.assertEqual(gate["recognition"], "Or")
+        self.assertEqual(gate["any_of"], [
+            "异星灰域_分派已点击",
+            "异星灰域_分派完成",
+            "异星灰域_分派出错",
+        ])
+        self.assertEqual(gate["next"], [
             "异星灰域_分派已点击",
             "异星灰域_分派完成",
             "异星灰域_分派出错",

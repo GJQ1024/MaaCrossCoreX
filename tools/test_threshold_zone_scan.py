@@ -319,7 +319,9 @@ class ScanWiringTests(unittest.TestCase):
 
     def test_probe_loops_back_to_card_or_sweep_gate(self):
         node = self.data[PROBE]
-        self.assertEqual(node.get("recognition"), "DirectHit")
+        reco = _reco(node)
+        self.assertEqual(reco.get("type"), "OCR")
+        self.assertEqual(reco.get("expected"), ["活动探索"])
         self.assertEqual(
             node.get("next"),
             [CARD, COUNT_GATE],

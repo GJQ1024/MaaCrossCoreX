@@ -77,7 +77,8 @@ def test_close_emulator_switch_for_both_resources():
     # bilibili 版没有中间节点，直接分流。
     assert base["关闭游戏"]["next"] == ["关闭游戏_停止"]
     assert base["关闭游戏_停止"]["action"] == "StopApp"
-    assert base["关闭游戏_停止"]["next"] == expected_next
+    assert base["关闭游戏_停止"]["next"] == ["关闭游戏_并关闭模拟器"]
+    assert base["关闭游戏_停止"]["on_error"] == ["关闭游戏_仅关闭游戏"]
     assert bilibili["关闭游戏"]["next"] == expected_next
     assert base["关闭游戏_并关闭模拟器"]["custom_action"] == "shutdown_mumu"
     yes, no = option["cases"]

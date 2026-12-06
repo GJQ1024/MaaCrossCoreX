@@ -47,7 +47,7 @@
 > 大部分测试基于 Windows + MuMu 模拟器。其他系统或模拟器若有问题，请提 Issues，并尽量附上程序目录下 `debug/maafw.log` / `logs` 与相关截图（也可在任务列表勾选「导出诊断包」或运行 `导出诊断包.bat`）。
 
 0. 默认面向 Windows 用户；Linux / macOS 包当前不发布。
-1. 推荐使用 [MuMu 模拟器](https://mumu.163.com/) 运行游戏。
+1. 推荐使用 [MuMu 模拟器](https://mumu.163.com/) 运行游戏，**并请关闭 MuMu 设置中的「后台应用保活」**（开启会导致游戏退后台或休眠后截图返回空帧 / `screencap` 解析失败）。
 2. 模拟器建议使用 `16:9` 分辨率，例如 `1280×720`；当前主要在 1280×720 横屏下验证。
 3. 应用内原地升级（`v1.0.10+` 壳）：支持进程内热更新与跨进程重启替换两种模式，支持多镜像测速回退与强制 SHA-256 校验；升级时对 `config/config.json`、`config/instances/`、`config/resource_stats/`、`config/task_memory/` 等本地数据默认保留不覆盖。若升级后看不到新任务选项，可关闭程序后检查或重置 `config/config.json`。
 4. Agent 报错 / Action is null：确认解压目录完整包含 `python/`、`deps/`、`agent/`；Windows 可再跑 `Install-Agent-Deps.bat`。只下载源码仓库会缺少这些运行目录。

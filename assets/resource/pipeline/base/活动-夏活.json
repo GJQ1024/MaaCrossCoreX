@@ -259,6 +259,12 @@
     ]
   },
   "夏活_返回首页": {
+    "recognition": "Or",
+    "any_of": [
+      "夏活_首页标识",
+      "子任务_点击返回"
+    ],
+    "action": "DoNothing",
     "next": [
       "夏活_首页标识",
       "[JumpBack]子任务_点击返回",

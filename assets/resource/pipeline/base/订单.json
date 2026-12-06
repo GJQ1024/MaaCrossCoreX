@@ -65,10 +65,15 @@
         "timeout": 12000
     },
     "订单_收尾": {
+        "recognition": "DirectHit",
+        "action": "DoNothing",
         "next": [
-            "订单_后置_拉黑订单群好友",
+            "订单_后置_拉黑订单群好友"
+        ],
+        "on_error": [
             "订单_完成"
-        ]
+        ],
+        "doc": "2026-12-06 P-143：由隐式 DirectHit 多出口改为单出口 订单_后置_拉黑订单群好友 + on_error 兜底 订单_完成（订单_后置_拉黑订单群好友 默认 enabled=false 或执行完毕/异常时走 on_error 进入 订单_完成）。"
     },
     "订单_后置_拉黑订单群好友": {
         "enabled": false,
@@ -89,10 +94,15 @@
         ]
     },
     "订单_错误收尾": {
+        "recognition": "DirectHit",
+        "action": "DoNothing",
         "next": [
-            "订单_后置_拉黑订单群好友",
+            "订单_后置_拉黑订单群好友"
+        ],
+        "on_error": [
             "通用-返回主页"
-        ]
+        ],
+        "doc": "2026-12-06 P-143：由隐式 DirectHit 多出口改为单出口 订单_后置_拉黑订单群好友 + on_error 兜底 通用-返回主页（拉黑未启用或执行失败时走 on_error 回主页）。"
     },
     "订单_错误收尾_失败": {
         "recognition": "DirectHit",

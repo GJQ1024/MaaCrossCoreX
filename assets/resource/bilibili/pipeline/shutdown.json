@@ -8,11 +8,14 @@
         ]
     },
     "关闭游戏_停止": {
+        "recognition": "DirectHit",
         "action": "StopApp",
         "package": "com.megagame.crosscore.bilibili",
         "post_delay": 2000,
         "next": [
-            "关闭游戏_并关闭模拟器",
+            "关闭游戏_并关闭模拟器"
+        ],
+        "on_error": [
             "关闭游戏_仅关闭游戏"
         ]
     }

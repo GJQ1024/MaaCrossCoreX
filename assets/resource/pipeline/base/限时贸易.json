@@ -144,10 +144,17 @@
         "next": "限时贸易_星币阈值分派"
     },
     "限时贸易_星币阈值分派": {
+        "recognition": "Or",
+        "any_of": [
+            "限时贸易所购买_星币不足完成",
+            "LimitedStoreReady"
+        ],
+        "action": "DoNothing",
         "next": [
             "限时贸易所购买_星币不足完成",
             "限时贸易_扫描两页商品"
-        ]
+        ],
+        "next_doc": "2026-12-06 P-143：由隐式 DirectHit 改为 Or 真识别页闸（确认 coin_below_floor 状态或在限时贸易所页后再扫货架）"
     },
     "限时贸易所购买_星币不足完成": {
         "recognition": "Custom",
@@ -180,6 +187,15 @@
         "next": "限时贸易_购买分派"
     },
     "限时贸易_购买分派": {
+        "recognition": "Or",
+        "any_of": [
+            "限时贸易_商品定位失败",
+            "限时贸易所购买_无可购完成",
+            "限时贸易所购买_完成",
+            "限时贸易_返回第一页",
+            "LimitedStoreReady"
+        ],
+        "action": "DoNothing",
         "next": [
             "限时贸易_商品定位失败",
             "限时贸易所购买_无可购完成",
@@ -205,7 +221,11 @@
         "next_doc": "2026-11-24 P-168：定位失败必须走失败出口（留帧 + diag.fail），不许清空 pending 后当没东西可买"
     },
     "限时贸易_余额复检": {
-        "recognition": "DirectHit",
+        "recognition": "Or",
+        "any_of": [
+            "LimitedStoreReady",
+            "LimitedTradeCoinOCR"
+        ],
         "action": "Custom",
         "custom_action": "limited_trade_setup",
         "custom_action_param": {"operation": "read_coin_balance"},

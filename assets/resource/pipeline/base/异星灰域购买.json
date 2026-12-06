@@ -30,7 +30,10 @@
         "recognition": "DirectHit",
         "action": "Custom",
         "custom_action": "resource_stats",
-        "custom_action_param": { "task": "ShopPurchase", "phase": "before" },
+        "custom_action_param": {
+            "task": "ShopPurchase",
+            "phase": "before"
+        },
         "next": [
             "异星灰域_落地页闸"
         ],
@@ -47,10 +50,23 @@
     },
     "异星灰域_落地页闸": {
         "recognition": "OCR",
-        "expected": ["^万物贸易所$", "^限时贸易所$", "^基地$", "^补给站$"],
-        "roi": [40, 560, 1200, 160],
+        "expected": [
+            "^万物贸易所$",
+            "^限时贸易所$",
+            "^基地$",
+            "^补给站$"
+        ],
+        "roi": [
+            40,
+            560,
+            1200,
+            160
+        ],
         "threshold": 0.2,
-        "pre_wait_freezes": { "time": 1000, "threshold": 0.95 },
+        "pre_wait_freezes": {
+            "time": 1000,
+            "threshold": 0.95
+        },
         "timeout": 8000,
         "action": "DoNothing",
         "focus": "落地页确认：只认底栏/侧栏的确定性文字锚点（主界面 基地/补给站，万物贸易所系商店页 万物贸易所/限时贸易所），一面都认不到就 fail，绝不盲点",
@@ -189,30 +205,30 @@
     },
     "异星灰域_商店统计": {
         "recognition": {
-        "type": "OCR",
-        "param": {
-            "roi": [
-                140,
-                260,
-                1110,
-                330
-            ],
-            "expected": [
-                "构建蓝图",
-                "赤狼星源",
-                "破碎程式",
-                "稀有礼物",
-                "家具币",
-                "装饰券",
-                "总队长星源",
-                "罕见星尘券",
-                "高纯硅化剂",
-                "进化之息",
-                "数据协议"
-            ],
-            "threshold": 0.2
-        }
-    },
+            "type": "OCR",
+            "param": {
+                "roi": [
+                    140,
+                    260,
+                    1110,
+                    330
+                ],
+                "expected": [
+                    "构建蓝图",
+                    "赤狼星源",
+                    "破碎程式",
+                    "稀有礼物",
+                    "家具币",
+                    "装饰券",
+                    "总队长星源",
+                    "罕见星尘券",
+                    "高纯硅化剂",
+                    "进化之息",
+                    "数据协议"
+                ],
+                "threshold": 0.2
+            }
+        },
         "action": {
             "type": "Custom",
             "param": {
@@ -257,7 +273,9 @@
         "action": {
             "type": "DoNothing"
         },
-        "next": ["异星灰域_商店统计"],
+        "next": [
+            "异星灰域_商店统计"
+        ],
         "$__mpe_code": {
             "position": {
                 "x": 1340,
@@ -298,14 +316,28 @@
     },
     "异星灰域_确认主界面读资源": {
         "recognition": "OCR",
-        "expected": ["补给站"],
-        "roi": [934, 582, 176, 127],
-        "pre_wait_freezes": { "time": 1000, "threshold": 0.95 },
+        "expected": [
+            "补给站"
+        ],
+        "roi": [
+            934,
+            582,
+            176,
+            127
+        ],
+        "pre_wait_freezes": {
+            "time": 1000,
+            "threshold": 0.95
+        },
         "timeout": 15000,
         "anchor": "主界面",
         "action": "DoNothing",
-        "next": ["异星灰域_资源后"],
-        "on_error": ["异星灰域_资源后"],
+        "next": [
+            "异星灰域_资源后"
+        ],
+        "on_error": [
+            "异星灰域_资源后"
+        ],
         "next_doc": "2026-11-15 资源统计接入：确认回主界面后读资源；确认失败也尝试读一次，读不到记 null，不阻断收尾",
         "$__mpe_code": {
             "position": {
@@ -318,9 +350,16 @@
         "recognition": "DirectHit",
         "action": "Custom",
         "custom_action": "resource_stats",
-        "custom_action_param": { "task": "ShopPurchase", "phase": "after" },
-        "next": ["通用_回主界面并结束"],
-        "on_error": ["通用_回主界面并结束"],
+        "custom_action_param": {
+            "task": "ShopPurchase",
+            "phase": "after"
+        },
+        "next": [
+            "通用_回主界面并结束"
+        ],
+        "on_error": [
+            "通用_回主界面并结束"
+        ],
         "next_doc": "2026-11-15 资源统计接入：任务结束拍 after，随后交给通用收尾",
         "$__mpe_code": {
             "position": {
@@ -335,14 +374,12 @@
         "custom_action": "alien_shop_dispatch",
         "max_hit": 30,
         "next": [
-            "异星灰域_分派已点击",
-            "异星灰域_分派完成",
-            "异星灰域_分派出错"
+            "异星灰域_分派结果闸"
         ],
         "on_error": [
             "异星灰域_分派出错"
         ],
-        "next_doc": "2026-11-24 P-191 根治：逐项分派从 pipeline（43 项 next / 26 次整屏 OCR / 一轮 66 s，且横滑方向盲、第 5 列在 ROI 外）搬进自定义动作 alien_shop_dispatch。动作一轮只做一次整屏 OCR：可买的点卡（交给 数量最大/点购买/获得物品 链），售罄的落周标记，单价>代币的 defer，找不到的由代码决定横滑方向并在动作内重扫（先左后右各 2 次，两边到底即收工）。动作恒返回 True，本轮做到哪一步由 _OUTCOME 记成 clicked / done / error，再由下面三个阳性判据节点分流（不再用 False 表示收工——MAAFW 会把 False 记成节点 Failed 并沿父链传播，实机出现过「买成功但整轮报失败」）"
+        "next_doc": "2026-11-24 P-191 根治：逐项分派从 pipeline（43 项 next / 26 次整屏 OCR / 一轮 66 s，且横滑方向盲、第 5 列在 ROI 外）搬进自定义动作 alien_shop_dispatch。动作一轮只做一次整屏 OCR：可买的点卡（交给 数量最大/点购买/获得物品 链），售罄的落周标记，单价>代币的 defer，找不到的由代码决定横滑方向并在动作内重扫（先左后右各 2 次，两边到底即收工）。动作恒返回 True，本轮做到哪一步由 _OUTCOME 记成 clicked / done / error，再由下面三个阳性判据节点分流（不再用 False 表示收工——MAAFW 会把 False 记成节点 Failed 并沿父链传播，实机出现过「买成功但整轮报失败」）；2026-12-06 P-143：next 改为单出口 异星灰域_分派结果闸（Or 承接三项 Custom 阳性判据），消除 DirectHit 多出口"
     },
     "异星灰域_分派已点击": {
         "recognition": "Custom",
@@ -485,5 +522,24 @@
             "异星灰域购买_完成"
         ],
         "focus": null
+    },
+    "异星灰域_分派结果闸": {
+        "recognition": "Or",
+        "any_of": [
+            "异星灰域_分派已点击",
+            "异星灰域_分派完成",
+            "异星灰域_分派出错"
+        ],
+        "action": "DoNothing",
+        "timeout": 8000,
+        "next": [
+            "异星灰域_分派已点击",
+            "异星灰域_分派完成",
+            "异星灰域_分派出错"
+        ],
+        "on_error": [
+            "异星灰域_分派出错"
+        ],
+        "next_doc": "2026-12-06 P-143：原 异星灰域_购买分派 的三项 Custom 阳性判据分流搬到这里，由 Or 承接"
     }
 }

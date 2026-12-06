@@ -1,192 +1,326 @@
 {
-  "镜像竞技商店购买": {
-    "next": [
-      "镜像_资源前",
-      "镜像_唤醒",
-      "[JumpBack]子任务_进入首页"
-    ]
-  },
-  "镜像_资源前": {
-    "recognition": "DirectHit",
-    "action": "Custom",
-    "custom_action": "resource_stats",
-    "custom_action_param": { "task": "ShopPurchase", "phase": "before" },
-    "next": [
-      "镜像_唤醒",
-      "[JumpBack]子任务_进入首页"
-    ],
-    "next_doc": "2026-11-15 资源统计接入：进镜像竞技商店前在主界面拍资源快照"
-  },
-  "镜像_唤醒": {
-    "recognition": { "type": "DirectHit" },
-    "action": {
-      "type": "Click",
-      "target": [880, 250, 1, 1]
+    "镜像竞技商店购买": {
+        "next": [
+            "镜像_资源前",
+            "镜像_唤醒",
+            "[JumpBack]子任务_进入首页"
+        ]
     },
-    "max_hit": 1,
-    "post_delay": 1200,
-    "next": ["镜像_出击"]
-  },
-  "镜像_出击": {
-    "recognition": {
-      "type": "TemplateMatch",
-      "param": {
-        "roi": [1094, 539, 176, 175],
-        "template": ["StartUp/chuji_core.png"]
-      }
-    },
-    "action": { "type": "Click" },
-    "post_delay": 2000,
-    "next": ["镜像_模拟军演", "镜像_翻页"]
-  },
-  "镜像_模拟军演": {
-    "recognition": {
-      "type": "OCR",
-      "param": {
-        "roi": [20, 20, 1240, 640],
-        "expected": ["模拟军演"],
-        "threshold": 0.2
-      }
-    },
-    "action": { "type": "Click" },
-    "post_delay": 2000,
-    "next": ["镜像_点镜像竞技", "镜像_翻页"]
-  },
-  "镜像_翻页": {
-    "recognition": { "type": "DirectHit" },
-    "action": {
-      "type": "Click",
-      "target": [1203, 675, 1, 1]
-    },
-    "max_hit": 3,
-    "post_delay": 1200,
-    "next": ["镜像_模拟军演", "镜像_出击"]
-  },
-  "镜像_点镜像竞技": {
-    "recognition": { "type": "DirectHit" },
-    "action": {
-      "type": "Click",
-      "target": [505, 432, 1, 1]
-    },
-    "post_delay": 2500,
-    "next": ["镜像_点商店兑换", "镜像_点镜像竞技"]
-  },
-  "镜像_点商店兑换": {
-    "recognition": {
-      "type": "OCR",
-      "param": {
-        "roi": [180, 615, 200, 75],
-        "expected": ["商店兑换"],
-        "threshold": 0.2
-      }
-    },
-    "action": { "type": "Click" },
-    "max_hit": 3,
-    "post_delay": 2000,
-    "next": ["镜像_就绪", "镜像_点商店兑换"]
-  },
-  "镜像竞技_商店统计": {
-    "recognition": {
-      "type": "OCR",
-      "param": {
-          "roi": [
-              80,
-              110,
-              90,
-              50
-          ],
-          "expected": [
-              "演习"
-          ],
-          "threshold": 0.2
-      }
-  },
-    "action": {
-      "type": "Custom",
-      "param": {
-        "custom_action": "shop_page_stats",
+    "镜像_资源前": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "resource_stats",
         "custom_action_param": {
-          "page": "镜像竞技"
-        }
-      }
+            "task": "ShopPurchase",
+            "phase": "before"
+        },
+        "next": [
+            "镜像_唤醒",
+            "[JumpBack]子任务_进入首页"
+        ],
+        "next_doc": "2026-11-15 资源统计接入：进镜像竞技商店前在主界面拍资源快照"
     },
-    "next": [
-      "镜像_购买"
-    ],
-    "next_doc": "P-174/P-175：进店先统计本页顶部货币与底部刷新倒计时；统计失败只告警留帧，不阻断购买"
-  },
-  "镜像_就绪": {
-    "recognition": {
-      "type": "OCR",
-      "param": {
-        "roi": [80, 110, 90, 50],
-        "expected": ["演习"],
-        "threshold": 0.2
-      }
+    "镜像_唤醒": {
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "action": {
+            "type": "Click",
+            "target": [
+                880,
+                250,
+                1,
+                1
+            ]
+        },
+        "max_hit": 1,
+        "post_delay": 1200,
+        "next": [
+            "镜像_出击"
+        ]
     },
-    "action": { "type": "DoNothing" },
-    "next": ["镜像竞技_商店统计"]
-  },
-  "镜像_购买": {
-    "recognition": { "type": "DirectHit" },
-    "action": {
-      "type": "Custom",
-      "param": {
-        "custom_action": "store_purchase",
+    "镜像_出击": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "roi": [
+                    1094,
+                    539,
+                    176,
+                    175
+                ],
+                "template": [
+                    "StartUp/chuji_core.png"
+                ]
+            }
+        },
+        "action": {
+            "type": "Click"
+        },
+        "post_delay": 2000,
+        "next": [
+            "镜像_模拟军演",
+            "镜像_翻页"
+        ]
+    },
+    "镜像_模拟军演": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [
+                    20,
+                    20,
+                    1240,
+                    640
+                ],
+                "expected": [
+                    "模拟军演"
+                ],
+                "threshold": 0.2
+            }
+        },
+        "action": {
+            "type": "Click"
+        },
+        "post_delay": 2000,
+        "next": [
+            "镜像_点镜像竞技",
+            "镜像_翻页"
+        ]
+    },
+    "镜像_翻页": {
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "action": {
+            "type": "Click",
+            "target": [
+                1203,
+                675,
+                1,
+                1
+            ]
+        },
+        "max_hit": 3,
+        "post_delay": 1200,
+        "next": [
+            "镜像_翻页后_闸"
+        ],
+        "next_doc": "2026-12-06 P-143：翻页后唯一出口改为 镜像_翻页后_闸（Or 真识别承接），不再用 DirectHit 多出口盲分流"
+    },
+    "镜像_点镜像竞技": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [
+                    390,
+                    300,
+                    500,
+                    220
+                ],
+                "expected": [
+                    "镜像竞技"
+                ],
+                "threshold": 0.2
+            }
+        },
+        "action": {
+            "type": "Click"
+        },
+        "max_hit": 3,
+        "post_delay": 2500,
+        "next": [
+            "镜像_点商店兑换",
+            "镜像_点镜像竞技"
+        ],
+        "next_doc": "2026-12-06 P-143：改用 界面导航.json 实测 OCR 锚点「镜像竞技」（roi [390,300,500,220]）替代 DirectHit 盲点，保留自重试"
+    },
+    "镜像_点商店兑换": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [
+                    180,
+                    615,
+                    200,
+                    75
+                ],
+                "expected": [
+                    "商店兑换"
+                ],
+                "threshold": 0.2
+            }
+        },
+        "action": {
+            "type": "Click"
+        },
+        "max_hit": 3,
+        "post_delay": 2000,
+        "next": [
+            "镜像_就绪",
+            "镜像_点商店兑换"
+        ]
+    },
+    "镜像竞技_商店统计": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [
+                    80,
+                    110,
+                    90,
+                    50
+                ],
+                "expected": [
+                    "演习"
+                ],
+                "threshold": 0.2
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "shop_page_stats",
+                "custom_action_param": {
+                    "page": "镜像竞技"
+                }
+            }
+        },
+        "next": [
+            "镜像_购买"
+        ],
+        "next_doc": "P-174/P-175：进店先统计本页顶部货币与底部刷新倒计时；统计失败只告警留帧，不阻断购买"
+    },
+    "镜像_就绪": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [
+                    80,
+                    110,
+                    90,
+                    50
+                ],
+                "expected": [
+                    "演习"
+                ],
+                "threshold": 0.2
+            }
+        },
+        "action": {
+            "type": "DoNothing"
+        },
+        "next": [
+            "镜像竞技_商店统计"
+        ]
+    },
+    "镜像_购买": {
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "store_purchase",
+                "custom_action_param": {
+                    "store_key": "mirror_shop",
+                    "max_items": 20
+                }
+            }
+        },
+        "on_error": [
+            "镜像_失败"
+        ],
+        "next": [
+            "镜像_完成"
+        ]
+    },
+    "镜像_失败": {
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "task_fail",
+                "custom_action_param": {
+                    "reason": "镜像竞技商店兑换失败：购买未完成或买后余额差值与价格不符",
+                    "cleanup_entry": "通用_回主界面并结束"
+                }
+            }
+        },
+        "next": []
+    },
+    "镜像_完成": {
+        "next": [
+            "镜像_回主界面"
+        ]
+    },
+    "镜像_回主界面": {
+        "next": [
+            "镜像_确认主界面读资源",
+            "[JumpBack]子任务_进入首页"
+        ],
+        "timeout": 60000,
+        "on_error": [
+            "重连网络"
+        ],
+        "next_doc": "2026-11-15 资源统计接入：镜像竞技商店界面读不到顶栏资源，先回主界面再拍 after"
+    },
+    "镜像_确认主界面读资源": {
+        "recognition": "OCR",
+        "expected": [
+            "补给站"
+        ],
+        "roi": [
+            934,
+            582,
+            176,
+            127
+        ],
+        "pre_wait_freezes": {
+            "time": 1000,
+            "threshold": 0.95
+        },
+        "timeout": 15000,
+        "anchor": "主界面",
+        "action": "DoNothing",
+        "next": [
+            "镜像_资源后"
+        ],
+        "on_error": [
+            "镜像_资源后"
+        ],
+        "next_doc": "2026-11-15 资源统计接入：确认回主界面后读资源；确认失败也尝试读一次，读不到记 null，不阻断收尾"
+    },
+    "镜像_资源后": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "resource_stats",
         "custom_action_param": {
-          "store_key": "mirror_shop",
-          "max_items": 20
-        }
-      }
+            "task": "ShopPurchase",
+            "phase": "after"
+        },
+        "next": [
+            "通用_回主界面并结束"
+        ],
+        "on_error": [
+            "通用_回主界面并结束"
+        ],
+        "next_doc": "2026-11-15 资源统计接入：任务结束拍 after，随后交给通用收尾"
     },
-    "on_error": ["镜像_失败"],
-    "next": ["镜像_完成"]
-  },
-  "镜像_失败": {
-    "recognition": { "type": "DirectHit" },
-    "action": {
-      "type": "Custom",
-      "param": {
-        "custom_action": "task_fail",
-        "custom_action_param": {
-          "reason": "镜像竞技商店兑换失败：购买未完成或买后余额差值与价格不符",
-          "cleanup_entry": "通用_回主界面并结束"
-        }
-      }
-    },
-    "next": []
-  },
-  "镜像_完成": {
-    "next": ["镜像_回主界面"]
-  },
-
-  "镜像_回主界面": {
-    "next": ["镜像_确认主界面读资源", "[JumpBack]子任务_进入首页"],
-    "timeout": 60000,
-    "on_error": ["重连网络"],
-    "next_doc": "2026-11-15 资源统计接入：镜像竞技商店界面读不到顶栏资源，先回主界面再拍 after"
-  },
-
-  "镜像_确认主界面读资源": {
-    "recognition": "OCR",
-    "expected": ["补给站"],
-    "roi": [934, 582, 176, 127],
-    "pre_wait_freezes": { "time": 1000, "threshold": 0.95 },
-    "timeout": 15000,
-    "anchor": "主界面",
-    "action": "DoNothing",
-    "next": ["镜像_资源后"],
-    "on_error": ["镜像_资源后"],
-    "next_doc": "2026-11-15 资源统计接入：确认回主界面后读资源；确认失败也尝试读一次，读不到记 null，不阻断收尾"
-  },
-
-  "镜像_资源后": {
-    "recognition": "DirectHit",
-    "action": "Custom",
-    "custom_action": "resource_stats",
-    "custom_action_param": { "task": "ShopPurchase", "phase": "after" },
-    "next": ["通用_回主界面并结束"],
-    "on_error": ["通用_回主界面并结束"],
-    "next_doc": "2026-11-15 资源统计接入：任务结束拍 after，随后交给通用收尾"
-  }
+    "镜像_翻页后_闸": {
+        "recognition": "Or",
+        "any_of": [
+            "镜像_模拟军演",
+            "镜像_出击"
+        ],
+        "action": "DoNothing",
+        "timeout": 8000,
+        "next": [
+            "镜像_模拟军演",
+            "镜像_出击"
+        ],
+        "next_doc": "2026-12-06 P-143：原 镜像_翻页 的两项分流搬到这里，用 Or 引用既有真识别节点（镜像_模拟军演 / 镜像_出击）"
+    }
 }

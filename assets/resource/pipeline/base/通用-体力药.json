@@ -26,12 +26,9 @@
     "action": "Custom",
     "custom_action": "activity_atomic",
     "custom_action_param": { "operation": "limit_potion_to_stock" },
-    "next": "通用_体力药列表分派",
-    "$__mpe_code": { "position": { "x": 400, "y": 160 } }
-  },
-  "通用_体力药列表分派": {
     "next": ["通用_选择小体力药", "通用_选择大体力药", "通用_体力药完成列表页"],
-    "$__mpe_code": { "position": { "x": 550, "y": 160 } }
+    "next_doc": "2026-12-06 P-143：原 通用_体力药列表分派 只是多余的 DirectHit 盲分流中转，由本节点已有真 OCR 直接承接 3 分支，行为完全等价",
+    "$__mpe_code": { "position": { "x": 400, "y": 160 } }
   },
   "通用_选择小体力药": {
     "recognition": "Custom",
@@ -58,7 +55,9 @@
     "action": "Click",
     "target": [738, 532, 4, 4],
     "post_delay": 900,
-    "next": ["通用_体力药使用结果", "通用_体力药数量页"],
+    "next": ["通用_体力药使用后页闸"],
+    "on_error": ["通用_体力药_页闸未确认"],
+    "next_doc": "2026-12-06 P-143：点击后单出口进真 OCR 识别页闸，不再在 DirectHit 节点盲分流",
     "$__mpe_code": { "position": { "x": 1000, "y": 60 } }
   },
   "通用_点击大体力药使用": {
@@ -66,8 +65,24 @@
     "action": "Click",
     "target": [951, 532, 4, 4],
     "post_delay": 900,
-    "next": ["通用_体力药使用结果", "通用_体力药数量页"],
+    "next": ["通用_体力药使用后页闸"],
+    "on_error": ["通用_体力药_页闸未确认"],
+    "next_doc": "2026-12-06 P-143：点击后单出口进真 OCR 识别页闸，不再在 DirectHit 节点盲分流",
     "$__mpe_code": { "position": { "x": 1000, "y": 260 } }
+  },
+  "通用_体力药使用后页闸": {
+    "recognition": "OCR",
+    "expected": ["点击空白处继续", "燃料补给", "取消", "确认"],
+    "roi": [180, 90, 920, 520],
+    "threshold": 0.2,
+    "pre_wait_freezes": { "time": 500, "threshold": 0.95 },
+    "timeout": 8000,
+    "action": "DoNothing",
+    "focus": "体力药使用后页闸：必须认到使用结果弹窗（「点击空白处继续」）或数量页/燃料补给弹窗锚点才允许分流；全缺失直接 task_fail",
+    "next": ["通用_体力药使用结果", "通用_体力药数量页"],
+    "on_error": ["通用_体力药_页闸未确认"],
+    "next_doc": "2026-12-06 P-143：承接原 通用_点击小体力药使用 / 通用_点击大体力药使用 的双分支分流，经真 OCR 闸门后再判定使用结果或数量页",
+    "$__mpe_code": { "position": { "x": 1300, "y": 160 } }
   },
   "通用_体力药数量页": {
     "recognition": "Custom",
@@ -102,11 +117,23 @@
     "action": "Custom",
     "custom_action": "activity_atomic",
     "custom_action_param": { "operation": "mark_potion_batch_done" },
-    "next": "通用_体力药批次分派",
+    "next": "通用_体力药批次闸",
+    "on_error": ["通用_体力药_页闸未确认"],
+    "next_doc": "2026-12-06 P-143：标记完成后单出口进真 OCR 识别批次闸，不再经 DirectHit 盲分流",
     "$__mpe_code": { "position": { "x": 2200, "y": 160 } }
   },
-  "通用_体力药批次分派": {
+  "通用_体力药批次闸": {
+    "recognition": "OCR",
+    "expected": ["燃料补给", "取消", "确认", "使用后恢复10燃料", "使用后恢复120燃料"],
+    "roi": [180, 90, 920, 520],
+    "threshold": 0.2,
+    "pre_wait_freezes": { "time": 500, "threshold": 0.95 },
+    "timeout": 8000,
+    "action": "DoNothing",
+    "focus": "体力药批次闸：必须认到燃料补给列表或数量选择弹窗锚点才允许分流；全缺失直接 task_fail",
     "next": ["通用_继续使用体力药", "通用_体力药完成数量页", "通用_体力药完成列表页"],
+    "on_error": ["通用_体力药_页闸未确认"],
+    "next_doc": "2026-12-06 P-143：原 通用_体力药批次分派 的 3 分支整体搬到这里，先真 OCR 认面再按原顺序分流",
     "$__mpe_code": { "position": { "x": 2500, "y": 160 } }
   },
   "通用_继续使用体力药": {
@@ -155,5 +182,20 @@
     "target_offset": [940, 270, 0, 0],
     "post_delay": 900,
     "$__mpe_code": { "position": { "x": 3400, "y": 200 } }
+  },
+  "通用_体力药_页闸未确认": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "task_fail",
+    "custom_action_param": {
+      "reason": "通用体力药：点击使用或批次结束后未认到燃料补给列表/数量页/使用结果弹窗，拒绝盲点",
+      "cleanup_entry": "通用_回主界面并结束"
+    },
+    "timeout": 10000,
+    "focus": "体力药页闸失败出口：未知页面直接 task_fail 回主界面并留帧，不盲试",
+    "next": [],
+    "on_error": [],
+    "next_doc": "2026-12-06 P-143：通用_体力药使用后页闸 / 通用_体力药批次闸 的 on_error 终点",
+    "$__mpe_code": { "position": { "x": 2500, "y": 420 } }
   }
 }

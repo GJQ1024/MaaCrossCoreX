@@ -440,6 +440,7 @@ class ChipFilterSelectAction(CustomAction):
         targets = collect_targets(param)
         if not targets:
             log.info("未配置任何目标芯片，跳过建造段并正常结束")
+            context.override_next(argv.node_name, ["任务结束"])
             return True
         if not any(key.startswith("t_") for key in param):
             log.info("任务面板未勾选芯片，使用参数显式 targets/skills：%s", targets)

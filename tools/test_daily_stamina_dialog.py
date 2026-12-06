@@ -1389,10 +1389,14 @@ def test_plan_uses_the_battery_count_to_fill_the_gap():
 def test_pipeline_wires_the_finish_node():
     potion = _load_pipeline("每日探索-体力药.json")
     prepare = potion["每日探索_体力药准备"]
-    # 成功路径交给「分派」：先看是否已判定结束，再看要不要补药，最后才是去扫荡
-    assert prepare["next"] == ["每日探索_计划结束收尾", "每日探索_待使用体力药", "扫荡"]
+    # 成功路径单出口进真 OCR 识别页闸，再分流：先看是否已判定结束，再看要不要补药，最后才是去扫荡
+    assert prepare["next"] == ["每日探索_体力药准备_页闸"]
     # 只有真错误（读不到设置/体力）才走 on_error
     assert prepare["on_error"] == ["通用-返回主页"]
+    prepare_gate = potion["每日探索_体力药准备_页闸"]
+    assert prepare_gate["recognition"] == "OCR"
+    assert prepare_gate["next"] == ["每日探索_计划结束收尾", "每日探索_待使用体力药", "扫荡"]
+    assert prepare_gate["on_error"] == ["每日探索_体力药_页闸未确认"]
 
     finish = potion["每日探索_计划结束收尾"]
     assert finish["recognition"] == "Custom"
@@ -1569,9 +1573,12 @@ def test_entry_runs_prepare_in_both_modes():
     potion = _load_pipeline("每日探索-体力药.json")
     prepare = potion["每日探索_体力药准备"]
     assert prepare["custom_action_param"] == {"operation": "prepare"}
-    # 成功路径先过分派（收尾 / 补药 / 扫荡）；on_error 只留给「读设置或体力失败」
+    # 成功路径单出口过真 OCR 页闸，再分派（收尾 / 补药 / 扫荡）；on_error 只留给「读设置或体力失败」
     assert prepare["on_error"] == ["通用-返回主页"]
-    assert prepare["next"] == ["每日探索_计划结束收尾", "每日探索_待使用体力药", "扫荡"]
+    assert prepare["next"] == ["每日探索_体力药准备_页闸"]
+    prepare_gate = potion["每日探索_体力药准备_页闸"]
+    assert prepare_gate["recognition"] == "OCR"
+    assert prepare_gate["next"] == ["每日探索_计划结束收尾", "每日探索_待使用体力药", "扫荡"]
 
 
 def test_double_reward_option_still_wired():

@@ -195,8 +195,8 @@
             "type": "Click"
         },
         "next": [
-            "每日探索_芯片仓库上限确认",
-            "扫荡成功"
+            "扫荡成功",
+            "每日探索_芯片仓库上限确认"
         ],
         "$__mpe_code": {
             "position": {
@@ -228,10 +228,10 @@
         "focus": "true",
         "next": [
             "每日探索_芯片仓满重试成功",
-            "每日探索_芯片仓库上限确认",
             "使用燃料界面",
             "开启加成",
-            "扫荡成功"
+            "扫荡成功",
+            "每日探索_芯片仓库上限确认"
         ],
         "$__mpe_code": {
             "position": {
@@ -347,8 +347,14 @@
             }
         },
         "pre_wait_freezes": {
-            "time": 3000,
-            "threshold": 0.95
+            "time": 500,
+            "threshold": 0.95,
+            "target": [
+                5,
+                2,
+                530,
+                118
+            ]
         },
         "action": {
             "type": "Click"
@@ -382,8 +388,14 @@
             }
         },
         "pre_wait_freezes": {
-            "time": 3000,
-            "threshold": 0.95
+            "time": 500,
+            "threshold": 0.95,
+            "target": [
+                5,
+                2,
+                530,
+                118
+            ]
         },
         "action": {
             "type": "Click"

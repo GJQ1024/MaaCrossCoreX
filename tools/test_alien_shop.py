@@ -484,7 +484,15 @@ def test_pipeline_wiring_for_dispatch():
     dispatch = pipeline["异星灰域_购买分派"]
     assert _kind(dispatch, "action") == "Custom"
     assert _param(dispatch, "action")["custom_action"] == "alien_shop_dispatch"
-    assert dispatch["next"] == [
+    assert dispatch["next"] == ["异星灰域_分派结果闸"]
+    gate = pipeline["异星灰域_分派结果闸"]
+    assert _kind(gate, "recognition") == "Or"
+    assert gate["any_of"] == [
+        "异星灰域_分派已点击",
+        "异星灰域_分派完成",
+        "异星灰域_分派出错",
+    ]
+    assert gate["next"] == [
         "异星灰域_分派已点击",
         "异星灰域_分派完成",
         "异星灰域_分派出错",

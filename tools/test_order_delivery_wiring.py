@@ -184,7 +184,9 @@ class OrderDeliveryWiringTest(unittest.TestCase):
 
     def test_friend_chain_closes_back_to_order_finish(self):
         self.assertEqual(self.nodes["基建_拜访好友结束"]["next"], ["订单_收尾"])
-        self.assertIn("订单_完成", self.nodes["订单_收尾"]["next"])
+        tail = self.nodes["订单_收尾"]
+        self.assertEqual(tail["next"], ["订单_后置_拉黑订单群好友"])
+        self.assertEqual(tail.get("on_error"), ["订单_完成"])
 
     # ---- 4) 废弃实现不许混进活链路 ---------------------------------------
     def test_legacy_base_order_stack_stays_out_of_the_live_flow(self):

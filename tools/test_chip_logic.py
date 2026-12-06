@@ -737,6 +737,26 @@ def test_ensure_panel_uses_warehouse_entry_when_closed():
         chip_build_select._panel_open = saved_panel
 
 
+def test_chip_build_select_empty_targets_overrides_next_to_task_end():
+    """targets=[] 时通过 override_next 直跳任务结束，不依赖 pipeline 静态双出口。"""
+    overrides = []
+
+    class _Ctx:
+        def override_next(self, node_name, next_list):
+            overrides.append((node_name, list(next_list)))
+
+    argv = type(
+        "Argv",
+        (),
+        {
+            "node_name": "芯片_筛选选片",
+            "custom_action_param": json.dumps({"targets": []}),
+        },
+    )()
+    assert chip_build_select.ChipFilterSelectAction().run(_Ctx(), argv) is True
+    assert overrides == [("芯片_筛选选片", ["任务结束"])]
+
+
 if __name__ == "__main__":
     tests = [value for name, value in globals().items() if name.startswith("test_")]
     for test in tests:

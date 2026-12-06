@@ -214,7 +214,7 @@ def test_all_fail_outputs_diagnostics_without_misleading_aspect_hint():
     assert "bytes=24" in joined
     assert "head_hex=" in joined
     assert "把模拟器分辨率切到 16:9 档位" not in joined
-    assert "检查模拟器渲染状态" in joined
+    assert "后台应用保活" in joined
 
 
 if __name__ == "__main__":

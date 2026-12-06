@@ -3,7 +3,7 @@
 
   "深塔计划_任务": { "recognition": "DirectHit", "action": "DoNothing", "next": "深塔计划_入口", "$__mpe_code": { "position": { "x": 80, "y": 100 } } },
 
-  "深塔计划_入口": { "recognition": "DirectHit", "action": "DoNothing", "max_hit": 5, "next": ["深塔计划_已在楼层页", "深塔计划_已在活动探索页", "深塔计划_首页出击", "[JumpBack]子任务_进入首页", "深塔计划_入口"], "next_doc": "入口自足：深塔计划没有主界面活动板，唯一入口是「出击 → 活动探索 → 深塔计划卡」。已在楼层页→直接走流程；已在活动探索页→找卡；都不在→点出击。最多 5 轮。", "$__mpe_code": { "position": { "x": 360, "y": 100 } } },
+  "深塔计划_入口": { "recognition": "Or", "any_of": ["深塔计划_已在楼层页", "深塔计划_已在活动探索页", "深塔计划_首页出击", "子任务_进入首页"], "action": "DoNothing", "max_hit": 5, "next": ["深塔计划_已在楼层页", "深塔计划_已在活动探索页", "深塔计划_首页出击", "[JumpBack]子任务_进入首页", "深塔计划_入口"], "next_doc": "入口自足：深塔计划没有主界面活动板，唯一入口是「出击 → 活动探索 → 深塔计划卡」。已在楼层页→直接走流程；已在活动探索页→找卡；都不在→点出击。最多 5 轮。", "$__mpe_code": { "position": { "x": 360, "y": 100 } } },
 
   "深塔计划_首页出击": { "recognition": "TemplateMatch", "template": "StartUp/chuji_core.png", "roi": [1094, 539, 176, 175], "action": "Click", "post_delay": 2000, "next": ["深塔计划_出击页活动探索入口"], "next_doc": "主界面「出击」按钮，与 首页_出击 / 末日战线_首页出击 同模板同 ROI。", "$__mpe_code": { "position": { "x": 660, "y": 20 } } },
 
