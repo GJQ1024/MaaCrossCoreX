@@ -290,12 +290,32 @@ class FreeGiftTaskTests(unittest.TestCase):
         # Yes = 战斗失败即 task_fail 结束任务）→ 103；P-224（2026-11-26）限时贸易新增开关
         # 「限时贸易_旧实例策略兼容」（存量实例的旧购买策略要不要迁到新版默认）→ 104（本任务仍不加 option）
         # P-227 删除「周本关卡选择」与「是否挑战战术」，再移除「芯片合成_执行模式」后 option 数为 105；
-        # P-278（9eafe6c）清理孤儿 option「第几层（1-4）」后 option 数为 104。
-        self.assertEqual(len(current["option"]), 104)
+        # P-278（9eafe6c）清理孤儿 option「第几层（1-4）」后 option 数为 104；
+        # P-187（d5a1f33）清理 11 个孤儿 option 后 option 数为 93。
+        self.assertEqual(len(current["option"]), 93)
         self.assertNotIn("option", _free_gift_task(), "本任务不该声明 option")
         renamed_away = sorted(set(baseline["option"]) - set(current["option"]))
         self.assertTrue({"是否领取邮箱内容"} <= set(renamed_away), "邮件开关没删：" + repr(renamed_away))
-        expected_removed = {"是否领取邮箱内容", "周本关卡选择", "挑战难度选择", "是否打挑战难度", "芯片合成_执行模式", "第几层（1-4）"}
+        expected_removed = {
+            "是否领取邮箱内容",
+            "周本关卡选择",
+            "挑战难度选择",
+            "是否打挑战难度",
+            "芯片合成_执行模式",
+            "第几层（1-4）",
+            # P-187（d5a1f33）清理的 11 个孤儿 option
+            "周本_挑战次数",
+            "基建_换班预设覆盖",
+            "手动次数",
+            "活动体力药数量",
+            "活动体力药类型",
+            "活动使用体力药-消耗完",
+            "活动使用体力药-自定",
+            "活动掉落加成",
+            "活动票兑换方式",
+            "活动自定兑换次数",
+            "通用队伍选择",
+        }
         self.assertEqual(set(renamed_away), expected_removed, "option 移除清单与已知变更不符")
         chip_away = [name for name in renamed_away if name not in expected_removed]
         # P-182（2026-11-25）：白名单按获取来源收窄到 7 个芯片，删掉的 8 个品质 option 都是基准
