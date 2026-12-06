@@ -46,5 +46,5 @@ jobs:
         run: |
           python -X utf8 tools/ci/check_antipatterns.py
           python -X utf8 tools/ci/check_docs_index.py
-          python -X utf8 tools/ci/gen_task_flow.py --check
+          python -X utf8 tools/gen_task_flow.py --check
           python -X utf8 tools/validate_resource.py
