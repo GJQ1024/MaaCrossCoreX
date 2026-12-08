@@ -275,8 +275,9 @@ class FreeGiftTaskTests(unittest.TestCase):
         baseline = json.loads(_git_show("assets/interface.json"))
         self.assertEqual(len(baseline["task"]), 29)
         # P-227（2026-11-26）周本任务整链物理删除 → 29 - 1 = 28；
-        # P-231（2026-11-27）新增独立任务「导出诊断包」→ 28 + 1 = 29。
-        self.assertEqual(len(current["task"]), 29)
+        # P-231（2026-11-27）新增独立任务「导出诊断包」→ 28 + 1 = 29；
+        # 新增「能力测验」「编队预设」两个独立任务 → 29 + 2 = 31。
+        self.assertEqual(len(current["task"]), 31)
         # 回档点（HEAD）的 option 是 98 个；工作区这份基线在同一次未提交的「活动/周本」重写里
         # 把 5 个旧芯片品名换成 8 个新的，净 +3 → 101。本任务一个 option 都不加（下一行钉住）。
         self.assertEqual(len(baseline["option"]), 98)
@@ -291,8 +292,10 @@ class FreeGiftTaskTests(unittest.TestCase):
         # 「限时贸易_旧实例策略兼容」（存量实例的旧购买策略要不要迁到新版默认）→ 104（本任务仍不加 option）
         # P-227 删除「周本关卡选择」与「是否挑战战术」，再移除「芯片合成_执行模式」后 option 数为 105；
         # P-278（9eafe6c）清理孤儿 option「第几层（1-4）」后 option 数为 104；
-        # P-187（d5a1f33）清理 11 个孤儿 option 后 option 数为 93。
-        self.assertEqual(len(current["option"]), 93)
+        # P-187（d5a1f33）清理 11 个孤儿 option 后 option 数为 93；
+        # 新增「能力测验」「编队预设」4 个 option（能力测验_挑战次数 / 能力测验_编队来源 /
+        # 能力测验_通关保存存档 / 编队预设_保存槽位）后 option 数为 93 + 4 = 97。
+        self.assertEqual(len(current["option"]), 97)
         self.assertNotIn("option", _free_gift_task(), "本任务不该声明 option")
         renamed_away = sorted(set(baseline["option"]) - set(current["option"]))
         self.assertTrue({"是否领取邮箱内容"} <= set(renamed_away), "邮件开关没删：" + repr(renamed_away))
@@ -334,8 +337,9 @@ class FreeGiftTaskTests(unittest.TestCase):
                 continue
             expected_names.add(RENAMED_TASKS.get(name, name))
         expected_names.add(TASK_NAME)
-        # P-231（2026-11-27）新增的独立任务「导出诊断包」不在本测试的基准集合里，单独放过。
-        expected_names.add("导出诊断包")
+        # P-231（2026-11-27）新增的独立任务「导出诊断包」以及后续新增的「能力测验」「编队预设」
+        # 不在本测试的基准集合里，逐一显式放过（不放松对其余任务的精确比对）。
+        expected_names.update({"导出诊断包", "能力测验", "编队预设"})
         self.assertEqual(set(current_names), expected_names)
 
     # 9. 每个新节点都写清判据（focus）与合理超时（8000-15000）。

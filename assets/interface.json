@@ -3,7 +3,7 @@
     "name": "MaaCrossCoreX",
     "label": "",
     "description": "交错战线自动化（MaaCrossCoreX）：基于 MaaFramework 的任务自动化，含壳、资源与 agent 三层。",
-    "version": "demo-20261128-0143",
+    "version": "1.0.14",
     "icon": "resource/icon.png",
     "group": [
         {
@@ -53,6 +53,12 @@
             "label": "未开启活动",
             "description": "给会开一段时间再关闭的活动预留，当前为空。",
             "default_expand": false
+        },
+        {
+            "name": "工具",
+            "label": "工具",
+            "description": "通用辅助工具任务（如编队预设保存）。",
+            "default_expand": true
         }
     ],
     "pretask": [
@@ -486,6 +492,19 @@
             ]
         },
         {
+            "name": "能力测验",
+            "entry": "能力测验",
+            "group": [
+                "周常"
+            ],
+            "doc": "能力测验（常规测试）：默认使用本地预设编队自动上阵并推进关卡；若所选预设为空或选「每次读取第1战队」，会先去第1战队读取阵容。\n先跑「工具 -> 编队预设」可提前把第1战队存进预设槽位 1/2/3。",
+            "option": [
+                "能力测验_挑战次数",
+                "能力测验_编队来源",
+                "能力测验_通关保存存档"
+            ]
+        },
+        {
             "name": "新手教程",
             "entry": "新手教程_入口",
             "doc": "自动推进新手引导，进入主界面即结束。\n不会点带价格的充值、抽卡和购买按钮。\n本任务不启动游戏、不登录。"
@@ -511,6 +530,17 @@
             ],
             "option": [],
             "doc": "把 logs/task_failures.log、debug/on_error 最新 3 张帧、最新 agent 日志等收成一个 zip，路径见日志 logs/diagnose/。测试群反馈问题用这个，不用发整个 logs。"
+        },
+        {
+            "name": "编队预设",
+            "entry": "编队预设",
+            "group": [
+                "工具"
+            ],
+            "doc": "请先在游戏内自行切换到要保存的编队页面（需可见「清空队伍」等 3x3 编队界面，支持第 1/2/3 等任意编队），再运行本任务保存到本地预设槽位（1/2/3）供「能力测验」等玩法直接复用。",
+            "option": [
+                "编队预设_保存槽位"
+            ]
         }
     ],
     "option": {
@@ -4963,6 +4993,218 @@
                     "name": "主技能等级3"
                 }
             ]
+        },
+        "能力测验_挑战次数": {
+            "type": "input",
+            "label": "挑战次数（0 或留空 = 默认 1 次）",
+            "inputs": [
+                {
+                    "name": "次数",
+                    "label": "次数",
+                    "default": "1",
+                    "pipeline_type": "string",
+                    "verify": "^\\d{0,2}$",
+                    "pattern_msg": "请输入 1~99 的整数；0 或留空默认 1 次"
+                }
+            ],
+            "doc": "连续挑战「能力测验（常规测试）」的轮次。每轮结束回到 hub 后在任务日志面板汇报通关/失败关卡与积分。",
+            "pipeline_override": {
+                "能力测验_轮次配置": {
+                    "custom_action_param": {
+                        "count": "{次数}"
+                    }
+                }
+            }
+        },
+        "能力测验_编队来源": {
+            "type": "select",
+            "label": "编队来源",
+            "default_case": "预设方案1",
+            "cases": [
+                {
+                    "name": "预设方案1",
+                    "pipeline_override": {
+                        "能力测验_预设就绪检查": {
+                            "custom_recognition_param": {
+                                "team_source": "preset_1"
+                            }
+                        },
+                        "能力测验_自动编队": {
+                            "custom_action_param": {
+                                "team_source": "preset_1"
+                            }
+                        },
+                        "通用_读取第1战队_执行保存": {
+                            "custom_action_param": {
+                                "slot": "preset_1"
+                            }
+                        },
+                        "通用_读取第1战队_保存后回主页": {
+                            "next": [
+                                "能力测验_入口闸",
+                                "[JumpBack]子任务_进入首页"
+                            ],
+                            "on_error": [
+                                "能力测验_入口_未确认"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "预设方案2",
+                    "pipeline_override": {
+                        "能力测验_预设就绪检查": {
+                            "custom_recognition_param": {
+                                "team_source": "preset_2"
+                            }
+                        },
+                        "能力测验_自动编队": {
+                            "custom_action_param": {
+                                "team_source": "preset_2"
+                            }
+                        },
+                        "通用_读取第1战队_执行保存": {
+                            "custom_action_param": {
+                                "slot": "preset_2"
+                            }
+                        },
+                        "通用_读取第1战队_保存后回主页": {
+                            "next": [
+                                "能力测验_入口闸",
+                                "[JumpBack]子任务_进入首页"
+                            ],
+                            "on_error": [
+                                "能力测验_入口_未确认"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "预设方案3",
+                    "pipeline_override": {
+                        "能力测验_预设就绪检查": {
+                            "custom_recognition_param": {
+                                "team_source": "preset_3"
+                            }
+                        },
+                        "能力测验_自动编队": {
+                            "custom_action_param": {
+                                "team_source": "preset_3"
+                            }
+                        },
+                        "通用_读取第1战队_执行保存": {
+                            "custom_action_param": {
+                                "slot": "preset_3"
+                            }
+                        },
+                        "通用_读取第1战队_保存后回主页": {
+                            "next": [
+                                "能力测验_入口闸",
+                                "[JumpBack]子任务_进入首页"
+                            ],
+                            "on_error": [
+                                "能力测验_入口_未确认"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "每次读取第1战队",
+                    "pipeline_override": {
+                        "能力测验_预设就绪检查": {
+                            "custom_recognition_param": {
+                                "team_source": "first_team"
+                            }
+                        },
+                        "能力测验_自动编队": {
+                            "custom_action_param": {
+                                "team_source": "first_team"
+                            }
+                        },
+                        "通用_读取第1战队_执行保存": {
+                            "custom_action_param": {
+                                "slot": "last_first_team"
+                            }
+                        },
+                        "通用_读取第1战队_保存后回主页": {
+                            "next": [
+                                "能力测验_入口闸",
+                                "[JumpBack]子任务_进入首页"
+                            ],
+                            "on_error": [
+                                "能力测验_入口_未确认"
+                            ]
+                        }
+                    }
+                }
+            ],
+            "description": "选择「能力测验小队」使用的阵容来源。预设方案1/2/3 优先读本地已存预设；若该槽位为空或选择「每次读取第1战队」，开打前会先去第1战队读取一次。"
+        },
+        "能力测验_通关保存存档": {
+            "type": "select",
+            "label": "通关后是否保存存档",
+            "default_case": "不保存（离开）",
+            "cases": [
+                {
+                    "name": "不保存（离开）",
+                    "pipeline_override": {
+                        "能力测验_存档保存_决策": {
+                            "next": [
+                                "能力测验_存档保存_离开"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "保存（优先空存档）",
+                    "pipeline_override": {
+                        "能力测验_存档保存_决策": {
+                            "next": [
+                                "能力测验_存档保存_保存"
+                            ]
+                        }
+                    }
+                }
+            ],
+            "description": "常规测试打完第10关弹出「存档保存」页面时的处理方式。默认「不保存（离开）」，避免覆盖已有存档；选择「保存（优先空存档）」时会优先存入空槽位，全满时回退覆盖默认槽位。"
+        },
+        "编队预设_保存槽位": {
+            "type": "select",
+            "label": "保存到哪个预设槽位",
+            "default_case": "预设方案1",
+            "cases": [
+                {
+                    "name": "预设方案1",
+                    "pipeline_override": {
+                        "编队预设_执行保存": {
+                            "custom_action_param": {
+                                "slot": "preset_1"
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "预设方案2",
+                    "pipeline_override": {
+                        "编队预设_执行保存": {
+                            "custom_action_param": {
+                                "slot": "preset_2"
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "预设方案3",
+                    "pipeline_override": {
+                        "编队预设_执行保存": {
+                            "custom_action_param": {
+                                "slot": "preset_3"
+                            }
+                        }
+                    }
+                }
+            ],
+            "description": "请先在游戏内自行切换到要保存的编队页面（需可见「清空队伍」等 3x3 编队界面，支持第 1/2/3 等任意编队），再运行本任务保存到指定预设槽位，与「能力测验」等玩法的编队来源对应。"
         }
     },
     "github": "https://github.com/GJQ1024/MaaCrossCoreX"

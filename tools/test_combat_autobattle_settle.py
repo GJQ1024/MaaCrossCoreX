@@ -166,11 +166,14 @@ class SettleExitTest(unittest.TestCase):
         self.assertEqual(ctx.controller.clicks, [], "结算页上不许再点自动战斗开关")
 
     def test_defeat_page_declines_hit(self):
-        ctx = _Ctx({"战斗失败": [42, 39, 332, 92]})
-        rec = self.mod.CombatAutoStateRecognition()
-        result = rec.analyze(ctx, _Argv(ctx.controller.image))
-        self.assertIsNone(result)
-        self.assertEqual(ctx.controller.clicks, [])
+        for defeat_text in ("战斗失败", "战斗实败"):
+            with self.subTest(text=defeat_text):
+                self.mod._SETTLE_LOGGED = None
+                ctx = _Ctx({defeat_text: [42, 39, 332, 92]})
+                rec = self.mod.CombatAutoStateRecognition()
+                result = rec.analyze(ctx, _Argv(ctx.controller.image))
+                self.assertIsNone(result)
+                self.assertEqual(ctx.controller.clicks, [])
 
     def test_settle_log_is_throttled(self):
         """同一场结算反复判到，日志 5 秒只允许一行（真机热循环刷了 90+ 行）。"""

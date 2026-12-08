@@ -107,6 +107,7 @@ _NOTIFY_PREFIX = {
     "err": "err",
     "error": "err",
     "info": "info",
+    "success": "success",
     "warn": "warn",
     "warning": "warn",
 }

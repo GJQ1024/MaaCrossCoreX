@@ -1,56 +1,5 @@
 {
   "version": 2,
   "note": "P-143/P-155/P-157 存量 DirectHit 分流器基线（显式 + 缺省 recognition 两种形态，含 assets/interface.json 的 pipeline_override 合并后的有效配置）：只许收缩，新增即失败；清理后用 --write-baseline 更新。",
-  "findings": [
-    {
-      "rule": "B",
-      "file": "assets/resource/pipeline/base/活动-香川大典.json",
-      "node": "香川大典_祭典_半自动_点三"
-    },
-    {
-      "rule": "B",
-      "file": "assets/resource/pipeline/base/活动-香川大典.json",
-      "node": "香川大典_祭典_战斗等待"
-    },
-    {
-      "rule": "B",
-      "file": "assets/resource/pipeline/base/活动-香川大典.json",
-      "node": "香川大典_祭典_战斗等待B"
-    },
-    {
-      "rule": "B",
-      "file": "assets/resource/pipeline/base/活动-香川大典.json",
-      "node": "香川大典_祭典_扫荡单轮完成"
-    },
-    {
-      "rule": "B",
-      "file": "assets/resource/pipeline/base/活动-香川大典.json",
-      "node": "香川大典_祭典_结算读不到"
-    },
-    {
-      "rule": "B",
-      "file": "assets/resource/pipeline/base/角斗场.json",
-      "node": "模拟军演_角斗场_全部领取_完成"
-    },
-    {
-      "rule": "B",
-      "file": "assets/resource/pipeline/base/角斗场.json",
-      "node": "模拟军演_角斗场_战斗胜利_后处理等待"
-    },
-    {
-      "rule": "B",
-      "file": "assets/resource/pipeline/base/角斗场.json",
-      "node": "模拟军演_角斗场_编队_检测平面"
-    },
-    {
-      "rule": "B",
-      "file": "assets/resource/pipeline/base/角斗场商店购买.json",
-      "node": "角斗场商店_翻页"
-    },
-    {
-      "rule": "B",
-      "file": "assets/resource/pipeline/base/角斗场商店购买.json",
-      "node": "角斗场商店_进角斗场"
-    }
-  ]
+  "findings": []
 }

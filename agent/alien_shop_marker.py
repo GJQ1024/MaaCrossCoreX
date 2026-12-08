@@ -4,7 +4,7 @@
 需求（用户确认）：
   1. 「买不起」不算完成 —— 货币本周累积，周一买不起周三可能就买得起
   2. 「全部完成」以【勾选的商品】为准
-  3. 周一 00:00 为界；识别到上周的标记就清空并正常执行
+  3. 周一 03:00 为界；识别到上周的标记就清空并正常执行
 
 组成：
   alien_shop_week_done —— 自定义识别。本周勾选项已全部完成 -> 命中 -> 父节点直接跳"完成"
@@ -23,7 +23,7 @@ import hashlib
 import json
 import os
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from maa.agent.agent_server import AgentServer
@@ -124,15 +124,20 @@ def log(message):
         pass
 
 
-def current_week():
-    """ISO 周标识，形如 2026-W38（周一为界）。"""
-    iso = date.today().isocalendar()
+def current_week(now=None):
+    """ISO 周标识，形如 2026-W38（周一 03:00 为界）。"""
+    if now is None:
+        now = datetime.now()
+    shifted = (now - timedelta(hours=3)).date()
+    iso = shifted.isocalendar()
     return "%04d-W%02d" % (iso[0], iso[1])
 
 
-def this_monday():
-    today = date.today()
-    return today - timedelta(days=today.weekday())
+def this_monday(now=None):
+    if now is None:
+        now = datetime.now()
+    shifted = (now - timedelta(hours=3)).date()
+    return shifted - timedelta(days=shifted.weekday())
 
 
 def instance_config_path():
@@ -380,7 +385,7 @@ def remember_pending_purchase(task_id, item, price=None):
 
 @AgentServer.custom_action("alien_shop_confirm_purchase")
 class AlienShopConfirmPurchase(CustomAction):
-    """仅在识别到「获得物品」后落周标记，并关闭奖励弹窗。"""
+    """关闭「获得物品」奖励弹窗并清理待确认记录（不在此提前落周标记，由下一轮货架售罄判定）。"""
 
     def run(self, context, argv) -> bool:
         task_id = _task_id(argv)
@@ -389,7 +394,6 @@ class AlienShopConfirmPurchase(CustomAction):
         if item not in ITEM_NAMES:
             log("识别到购买成功弹窗，但当前任务没有待确认商品；交给通用弹窗处理")
             return False
-        marked = mark_item(item, pending.get("price"))
         try:
             x, y, w, h = argv.box
             context.tasker.controller.post_click(int(x + w / 2), int(y + h / 2)).wait()
@@ -397,9 +401,9 @@ class AlienShopConfirmPurchase(CustomAction):
             log("购买成功后关闭获得物品弹窗失败：%s" % exc)
             return False
         _PENDING_PURCHASES.pop(task_id, None)
-        log("购买成功已确认：%s%s" % (item, ("@%s" % pending.get("price"))
-                                   if item in TIERED_ITEMS else ""))
-        return marked
+        log("购买成功弹窗已关闭：%s%s（是否售罄由下一轮货架扫描判定）"
+            % (item, ("@%s" % pending.get("price")) if item in TIERED_ITEMS else ""))
+        return True
 
 
 @AgentServer.custom_action("alien_shop_reset")

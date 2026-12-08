@@ -1,0 +1,264 @@
+{
+    "编队预设": {
+        "recognition": "DirectHit",
+        "action": "DoNothing",
+        "max_hit": 1,
+        "next": [
+            "编队预设_确认编队页"
+        ],
+        "on_error": [
+            "编队预设_未确认"
+        ],
+        "next_doc": "独立任务入口：要求用户先在游戏内手动进入要保存的 3x3 编队页面（任意第 1/2/3 等编队），确认后读取阵容并保存到指定预设槽位（默认 preset_1，由 interface option 编队预设_保存槽位 覆写），完成后停留在当前编队页。"
+    },
+    "编队预设_确认编队页": {
+        "recognition": "OCR",
+        "expected": [
+            "清空队伍"
+        ],
+        "roi": [
+            47,
+            544,
+            87,
+            80
+        ],
+        "threshold": 0.7,
+        "timeout": 5000,
+        "pre_wait_freezes": {
+            "time": 800,
+            "threshold": 0.95
+        },
+        "action": "DoNothing",
+        "next": [
+            "编队预设_执行保存"
+        ],
+        "on_error": [
+            "编队预设_未确认"
+        ],
+        "next_doc": "确认当前已在 3x3 编队页（识别左下「清空队伍」按钮，roi 与阈值复用 能力测验_编队页确认；不限定第1战队，支持第1/2/3等任意编队）。未识别到时 fail-closed 走 编队预设_未确认。"
+    },
+    "编队预设_执行保存": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "team_preset_save",
+        "custom_action_param": {
+            "slot": "preset_1"
+        },
+        "timeout": 120000,
+        "next": [
+            "编队预设_保存完成"
+        ],
+        "on_error": [
+            "编队预设_保存失败"
+        ],
+        "next_doc": "调用 team_preset_save 读取当前 3x3 编队页阵容并写入 config/team_presets.json，完成后停留在当前编队页以便用户继续保存其他槽位。"
+    },
+    "编队预设_保存完成": {
+        "recognition": "DirectHit",
+        "action": "DoNothing",
+        "timeout": 5000,
+        "next": [],
+        "on_error": [],
+        "next_doc": "保存成功终态节点：停留在当前 3x3 编队页，方便用户连续切换/保存预设1、预设2、预设3，不自动跳回主界面。"
+    },
+    "编队预设_未确认": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "task_fail",
+        "custom_action_param": {
+            "reason": "请先在游戏内手动进入要保存的编队 3x3 页面后再执行编队预设"
+        },
+        "timeout": 10000,
+        "next": [],
+        "on_error": [],
+        "next_doc": "task_fail 终态节点：未检测到 3x3 编队页时 fail-closed 报错，不自动回主界面或跳去第1战队；next/on_error 必须为空数组。"
+    },
+    "编队预设_保存失败": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "task_fail",
+        "custom_action_param": {
+            "reason": "编队预设：读取当前编队阵容或写入预设失败"
+        },
+        "timeout": 10000,
+        "next": [],
+        "on_error": [],
+        "next_doc": "task_fail 终态节点：已在编队页但读取/保存失败时中止并停在当前页，不自动回主界面；next/on_error 必须为空数组。"
+    },
+    "通用_读取第1战队并缓存_入口闸": {
+        "recognition": "Or",
+        "any_of": [
+            "通用_读取第1战队_确认页",
+            "通用_读取第1战队_点编队tab",
+            "通用_读取第1战队_返回主页"
+        ],
+        "action": "DoNothing",
+        "timeout": 10000,
+        "pre_wait_freezes": {
+            "time": 800,
+            "threshold": 0.95
+        },
+        "next": [
+            "通用_读取第1战队_确认页",
+            "通用_读取第1战队_点编队tab",
+            "通用_读取第1战队_返回主页",
+            "[JumpBack]子任务_进入首页"
+        ],
+        "on_error": [
+            "编队预设_未确认"
+        ],
+        "next_doc": "通用子流程（供能力测验等玩法复用）：进入「第1战队」3x3 编队页读取当前阵容并缓存到本地 presets，完成后回主界面。调用方通过 pipeline_override 覆写「通用_读取第1战队_执行保存」的 slot（如 preset_1 或 last_first_team）及「通用_读取第1战队_保存后回主页」的 next。"
+    },
+    "通用_读取第1战队_返回主页": {
+        "recognition": "TemplateMatch",
+        "template": "返回主页.png",
+        "roi": [
+            164,
+            21,
+            112,
+            51
+        ],
+        "threshold": 0.9,
+        "pre_wait_freezes": {
+            "time": 1000,
+            "threshold": 0.95
+        },
+        "action": "Click",
+        "post_delay": 1500,
+        "next": [
+            "通用_读取第1战队并缓存_入口闸"
+        ]
+    },
+    "通用_读取第1战队_点编队tab": {
+        "recognition": "OCR",
+        "expected": [
+            "编队"
+        ],
+        "roi": [
+            683,
+            600,
+            170,
+            110
+        ],
+        "threshold": 0.2,
+        "pre_wait_freezes": {
+            "time": 800,
+            "threshold": 0.95
+        },
+        "action": "Click",
+        "post_delay": 1800,
+        "target_offset": [
+            0,
+            -25,
+            0,
+            0
+        ],
+        "next": [
+            "通用_读取第1战队_确认页",
+            "通用_读取第1战队_点角色卡进九宫格"
+        ],
+        "on_error": [
+            "编队预设_未确认"
+        ]
+    },
+    "通用_读取第1战队_点角色卡进九宫格": {
+        "recognition": "OCR",
+        "expected": [
+            "第1战队"
+        ],
+        "roi": [
+            0,
+            0,
+            500,
+            180
+        ],
+        "threshold": 0.2,
+        "pre_wait_freezes": {
+            "time": 800,
+            "threshold": 0.95
+        },
+        "action": "Click",
+        "target_offset": [
+            400,
+            340,
+            0,
+            0
+        ],
+        "post_delay": 1500,
+        "next": [
+            "通用_读取第1战队_确认页"
+        ],
+        "on_error": [
+            "编队预设_未确认"
+        ]
+    },
+    "通用_读取第1战队_确认页": {
+        "recognition": "And",
+        "all_of": [
+            {
+                "recognition": "OCR",
+                "expected": [
+                    "清空队伍"
+                ],
+                "roi": [
+                    47,
+                    544,
+                    87,
+                    80
+                ],
+                "threshold": 0.7
+            },
+            {
+                "recognition": "OCR",
+                "expected": [
+                    "第1战队"
+                ],
+                "roi": [
+                    0,
+                    0,
+                    450,
+                    160
+                ],
+                "threshold": 0.2
+            }
+        ],
+        "pre_wait_freezes": {
+            "time": 800,
+            "threshold": 0.95
+        },
+        "action": "DoNothing",
+        "next": [
+            "通用_读取第1战队_执行保存"
+        ],
+        "on_error": [
+            "编队预设_未确认"
+        ]
+    },
+    "通用_读取第1战队_执行保存": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "team_preset_save",
+        "custom_action_param": {
+            "slot": "last_first_team"
+        },
+        "timeout": 120000,
+        "next": [
+            "通用_读取第1战队_保存后回主页"
+        ],
+        "on_error": [
+            "编队预设_未确认"
+        ],
+        "next_doc": "默认保存到 last_first_team；能力测验等调用方可通过 interface option 覆写 slot（如 preset_1/2/3 或 last_first_team）。"
+    },
+    "通用_读取第1战队_保存后回主页": {
+        "recognition": "DirectHit",
+        "action": "DoNothing",
+        "next": [
+            "通用_回主界面并结束"
+        ],
+        "on_error": [
+            "编队预设_未确认"
+        ],
+        "next_doc": "默认回主界面并结束；能力测验等调用方可通过 pipeline_override 覆写 next 为 [\"能力测验_入口闸\", \"[JumpBack]子任务_进入首页\"]。"
+    }
+}

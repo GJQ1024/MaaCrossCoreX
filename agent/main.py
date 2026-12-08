@@ -51,6 +51,28 @@ from jdc_route_push import JdcProgressSeed, JdcRoutePush
 from jdc_reset_state import JdcResetState
 from jdc_entries import JdcEntryConfig, JdcEntryDone, JdcNeedNextEntry, JdcTeamBack
 from lastwar_team import LastwarRestoreAction, LastwarTeamAction
+from team_presets import (
+    TeamPresetCheckAction,
+    TeamPresetReady,
+    TeamPresetSaveAction,
+)
+from ability_test import (
+    AbilityTestApplyTeamAction,
+    AbilityTestBeginRoundAction,
+    AbilityTestCheckPresetAction,
+    AbilityTestInitRunsAction,
+    AbilityTestMarkClearedAction,
+    AbilityTestNextRound,
+    AbilityTestPickBuffAction,
+    AbilityTestPresetReady,
+    AbilityTestRecordSettlementAction,
+    AbilityTestRecoverScreenAction,
+    AbilityTestReportAbortAction,
+    AbilityTestSaveEmptySlotAction,
+    AbilityTestSavePresetAction,
+    AbilityTestSelectNodeAction,
+    AbilityTestWaitBattleAction,
+)
 import lastwar_page  # noqa: F401  （导入即注册 lastwar_read_reward / verify_progress / decide / team_request / pick_difficulty）
 from weekly_run_counter import WeeklyRunCounterAction, WeeklyRunReached
 from task_memory import TaskMemoryCompleteAction, TaskMemoryGateAction
@@ -92,6 +114,24 @@ AgentServer.custom_action("jdc_entry_done")(JdcEntryDone)
 AgentServer.custom_action("jdc_team_back")(JdcTeamBack)
 AgentServer.custom_action("lastwar_team")(LastwarTeamAction)
 AgentServer.custom_action("lastwar_team_restore")(LastwarRestoreAction)
+AgentServer.custom_recognition("team_preset_ready")(TeamPresetReady)
+AgentServer.custom_action("team_preset_save")(TeamPresetSaveAction)
+AgentServer.custom_action("team_preset_check")(TeamPresetCheckAction)
+AgentServer.custom_recognition("ability_test_preset_ready")(AbilityTestPresetReady)
+AgentServer.custom_recognition("ability_test_next_round")(AbilityTestNextRound)
+AgentServer.custom_action("ability_test_save_preset")(AbilityTestSavePresetAction)
+AgentServer.custom_action("ability_test_check_preset")(AbilityTestCheckPresetAction)
+AgentServer.custom_action("ability_test_apply_team")(AbilityTestApplyTeamAction)
+AgentServer.custom_action("ability_test_pick_buff")(AbilityTestPickBuffAction)
+AgentServer.custom_action("ability_test_select_node")(AbilityTestSelectNodeAction)
+AgentServer.custom_action("ability_test_init_runs")(AbilityTestInitRunsAction)
+AgentServer.custom_action("ability_test_begin_round")(AbilityTestBeginRoundAction)
+AgentServer.custom_action("ability_test_record_settlement")(AbilityTestRecordSettlementAction)
+AgentServer.custom_action("ability_test_mark_cleared")(AbilityTestMarkClearedAction)
+AgentServer.custom_action("ability_test_save_empty_slot")(AbilityTestSaveEmptySlotAction)
+AgentServer.custom_action("ability_test_report_abort")(AbilityTestReportAbortAction)
+AgentServer.custom_action("ability_test_wait_battle")(AbilityTestWaitBattleAction)
+AgentServer.custom_action("ability_test_recover_screen")(AbilityTestRecoverScreenAction)
 AgentServer.custom_recognition("jdc_need_next_entry")(JdcNeedNextEntry)
 AgentServer.custom_action("weekly_run_count")(WeeklyRunCounterAction)
 AgentServer.custom_recognition("weekly_run_reached")(WeeklyRunReached)

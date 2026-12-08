@@ -1,6 +1,6 @@
 """商店购买引擎（三家店共用）：万物·罕见星尘区 / 角斗场·商店兑换 / 镜像竞技·商店兑换。
 
-设计约束（用户口径 2026-11-06 修订）：
+设计约束（用户口径 2026-12-06 修订）：
 - 一律读 config/purchase_whitelist.json；未列出的 store_key 整店关闭（fail-closed）。
 - 只买 enabled=true（或面板勾选）且 currency != paid 的条目；store.enabled 必须为 true。
 - 三道闸：① 付费符号扫描（¥/￥/粲晶/△/凭证/充值/RMB）→ ② 白名单 → ③ 余额保底 balance_floor。
@@ -10,12 +10,13 @@
   多价命中后锚定货架格位，重扫时跟住同一档，不会串到另一档同名商品。
 - 前缀可变（P-171）：条目可配 `name_suffix`（如 传说星尘），货架名以它结尾即命中，
   前缀不限（虫洞/乐团…）；不配则不按前缀匹配（fail-closed）。
-- 每轮每种最多买 1 件：同一条目命中多张卡（同价/不同前缀）只买一张，买过的条目本轮不再买。
-- 余额保底 balance_floor（每店默认 0，可在白名单 store 级覆盖；2026-11-06 用户口径：勾了就买干净）：
-  买前 余额-单价 < 保底 → 立即停止该店。保底为 0 时只有「余额 < 单价」才停，记「余额不足」并停止
-  （不是跳过继续）；这是唯一的金额类拦截。
+- 持续复购（2026-12-06 修订）：去掉「每轮每种最多买 1 件」限制，同一商品在 max_items 上限内持续复购，
+  直到售罄/剩余0、单价触及余额保底/余额不足或找不到该商品为止；弹窗无进展时跳过该格位防死循环。
+- 弹窗点击「最大」（2026-12-06 新增）：弹窗内检测到「最大」按钮时先点「最大」再点购买，支持单次买多份。
+- 余额保底 balance_floor（每店默认 0，可在白名单 store 级覆盖）：
+  买前 余额-单价 < 保底 → 跳过该商品（不整店中止），继续检查同页与后续页的其他勾选商品。
 - 白名单为空 → 正常跳过并报「未配置可购买条目」，不算失败、不空转点击。
-- 买前买后各存一帧，货币差值必须等于售价；对不上即判失败（不假成功）。
+- 买前买后各存一帧，支持多份扣款校验：delta > 0、delta <= balance_before 且 delta % price == 0 才通过，对不上即判失败（不假成功）。
 - 售罄 / 剩余0 / 货架未见 / 余额不可读 → 跳过或中止，不空点。
 - 幂等（P-050）：任务开始写 sandbox/store_run/<store>_<ts>.running，结束改 .done 并写入成交量；
   5 分钟内发现同店 .running/.done → 记「疑似重跑，跳过」并成功退出（不重复买）。
@@ -384,15 +385,30 @@ def _scan_page(context: Context, layout: dict):
     return found
 
 
+_ROMAN_OCR_MAP = str.maketrans({
+    "Ⅰ": "I",
+    "Ⅱ": "II",
+    "Ⅲ": "III",
+})
+
+
+def _normalize_shelf_name(name):
+    """归一化商品名中的全角罗马数字与末尾 OCR 混淆字符（如 Ⅲ/川 -> III）。"""
+    s = str(name or "").translate(_ROMAN_OCR_MAP)
+    return re.sub(r"川$", "III", s)
+
+
 def _shelf_name_matches(whitelist_name, shelf_name, suffix):
     """货架名 == 白名单名；或白名单显式配了 name_suffix 且「货架名」以它结尾。
 
     注意比较方向：后缀必须作用在 OCR 读到的货架名上，不能作用在白名单名上，
     否则白名单名自带该后缀（虫洞传说星尘 / 传说星尘）会让任意货架名都命中。
     """
-    if shelf_name == whitelist_name:
+    norm_whitelist = _normalize_shelf_name(whitelist_name)
+    norm_shelf = _normalize_shelf_name(shelf_name)
+    if norm_shelf == norm_whitelist:
         return True
-    return bool(suffix) and shelf_name.endswith(suffix)
+    return bool(suffix) and norm_shelf.endswith(_normalize_shelf_name(suffix))
 
 
 def _resolve_shelf(shelf, items, anchors=None, page=0):
@@ -448,20 +464,23 @@ def _resolve_shelf(shelf, items, anchors=None, page=0):
     return resolved
 
 
-def _one_per_item(resolved, bought_indexes):
-    """每轮每种最多 1 件：同一白名单条目（多种前缀/多张同价卡）只留第一张，买过的本轮跳过。"""
-    seen = set(bought_indexes or ())
-    out = []
-    for index, item, entry in resolved:
-        if index in seen:
-            continue
-        seen.add(index)
-        out.append((index, item, entry))
-    return out
+MODAL_ROI = [200, 100, 880, 560]
 
 
 def _ocr_screen_text(context: Context):
     return _ocr(context, [0, 0, 1280, 720])
+
+
+def _find_max_button(modal_texts):
+    """在弹窗居中区域内查找「最大」按钮，避免误点背景元素。"""
+    for text, box in modal_texts:
+        cleaned = text.strip()
+        if cleaned == "最大" or (len(cleaned) <= 4 and "最大" in cleaned):
+            if not box or _inside(box, MODAL_ROI):
+                point = _center(box)
+                if point:
+                    return point
+    return None
 
 
 def _inside(box, roi) -> bool:
@@ -530,6 +549,11 @@ def _buy_one(context: Context, entry, layout: dict) -> str:
         log.error("弹窗未找到「购买」按钮，放弃（不盲点）")
         _close_modal(context)
         return "no_button"
+
+    max_btn = _find_max_button(modal_texts)
+    if max_btn:
+        log.info("弹窗检测到「最大」按钮，先点击拉满数量")
+        _click(context, max_btn, 0.4)
 
     _click(context, buy_btn, 1.8)
 
@@ -619,7 +643,7 @@ class StorePurchaseAction(CustomAction):
 
             page = 0
             anchors = {}  # 白名单下标 -> (页, 行, 列)，同名多价命中后跟住同一档
-            bought_indexes = set()  # 本轮买过的白名单条目下标，每种最多买 1 件（P-171）
+            skipped_slots = set()  # (page, row, col)：本轮余额不足/售罄/弹窗无进展的格位，防死循环
             while page < layout["max_pages"] and bought < max_items:
                 shelf = _scan_page(context, layout)
                 log.info("[%s] 第 %d 页货架 %d 件：%s", layout["label"], page + 1, len(shelf),
@@ -636,43 +660,39 @@ class StorePurchaseAction(CustomAction):
                     return False
 
                 candidates = []
-                floor_hit = False
-                for index, item, entry in _one_per_item(
-                        _resolve_shelf(shelf, items, anchors, page), bought_indexes):
+                for index, item, entry in _resolve_shelf(shelf, items, anchors, page):
+                    slot = (page, entry["page_row"], entry["page_col"])
+                    if slot in skipped_slots:
+                        continue
                     name = str(item.get("name") or "")
                     if entry["soldout"] or entry["remain"] == 0:
                         log.info("[%s] %s 价 %s 已售罄/剩余0，跳过", layout["label"], name, entry["price"])
                         continue
                     price = entry["price"]
-                    if price is None:
-                        log.warning("[%s] %s 价格不可读，跳过（不猜）", layout["label"], name)
+                    if price is None or price <= 0:
+                        log.warning("[%s] %s 价格不可读或非正数(%r)，跳过（不猜）", layout["label"], name, price)
                         continue
                     if balance_before is None:
                         log.error("[%s] 余额不可读，无法核对，终止", layout["label"])
                         note = "balance_unreadable"
                         return False
-                    # 闸③：余额保底（唯一金额类拦截）；保底 0 时等价于「余额不够付」
+                    # 闸③：余额保底（唯一金额类拦截）；单个商品买不起时跳过它，不整店中止
                     if balance_before - price < balance_floor:
                         if balance_before < price:
-                            log.info("[%s] %s 单价 %s，余额 %s 不足，余额不足，停止",
+                            log.info("[%s] %s 单价 %s，余额 %s 不足，跳过该商品继续看后续项",
                                      layout["label"], name, price, balance_before)
-                            note = f"insufficient name={name} price={price} balance={balance_before}"
                         else:
-                            log.info("[%s] %s 单价 %s，余额 %s - 单价 < 保底 %s，余额触及保底，停止",
+                            log.info("[%s] %s 单价 %s，余额 %s - 单价 < 保底 %s，跳过该商品继续看后续项",
                                      layout["label"], name, price, balance_before, balance_floor)
-                            note = f"floor_hit name={name} price={price} balance={balance_before}"
-                        floor_hit = True
-                        break
-                    candidates.append((price, name, entry, item.get("max_price"), index))
-
-                if floor_hit:
-                    break
+                        skipped_slots.add(slot)
+                        continue
+                    candidates.append((price, name, entry, item.get("max_price"), index, slot))
 
                 # 按白名单顺序买（先买靠前条目），不用价格排序：
                 # 否则便宜的条目会把余额吃光，用户排在前面的目标反而买不到。
                 # 2026-11-06 实跑：角斗场勾了 高纯硅化剂+破碎程式x50，价格升序会一直买便宜的破碎程式。
                 purchased = False
-                for price, name, entry, ref_price, index in candidates:
+                for price, name, entry, ref_price, index, slot in candidates:
                     if bought >= max_items:
                         break
                     if dry_run:
@@ -682,6 +702,8 @@ class StorePurchaseAction(CustomAction):
                     status = _buy_one(context, entry, layout)
                     log.info("[%s] %s 购买结果：%s", layout["label"], name, status)
                     if status != "bought":
+                        # 弹窗报 paid / soldout / no_button 时跳过该格位，防止下一轮原地死循环
+                        skipped_slots.add(slot)
                         continue
 
                     _save_frame(context, f"{store_key}_after")
@@ -691,19 +713,20 @@ class StorePurchaseAction(CustomAction):
                         note = f"balance_unreadable_after name={name}"
                         return False
                     delta = balance_before - balance_after
-                    if delta != price:
-                        log.error("[%s] %s 余额差值 %s ≠ 售价 %s，判失败", layout["label"], name, delta, price)
+                    if delta <= 0 or delta > balance_before or delta % price != 0:
+                        log.error("[%s] %s 余额差值 %s 异常（单价 %s，买前 %s），判失败",
+                                  layout["label"], name, delta, price, balance_before)
                         note = f"delta_mismatch name={name} price={price} delta={delta}"
                         return False
-                    log.info("[%s] %s 购买成功：单价 %s，余额 %s → %s（-%s）", layout["label"], name,
-                             price, balance_before, balance_after, delta)
+                    qty = delta // price
+                    log.info("[%s] %s 购买成功：%d 份×单价 %s（总计 -%s），余额 %s → %s",
+                             layout["label"], name, qty, price, delta, balance_before, balance_after)
                     balance_before = balance_after
                     bought += 1
                     purchased = True
                     # 同名多价时记住货架格位：涨价后仍跟住同一档，不串到另一档
-                    anchors[index] = (page, entry["page_row"], entry["page_col"])
-                    bought_indexes.add(index)
-                    break  # 买完一件重扫当前页（剩余数与阶梯价都会变）
+                    anchors[index] = slot
+                    break  # 买完一轮重扫当前页（剩余数与阶梯价都会变，未售罄可继续复购）
 
                 if purchased:
                     continue

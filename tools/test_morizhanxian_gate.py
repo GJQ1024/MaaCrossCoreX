@@ -81,10 +81,10 @@ GATE_ANCHORS = {
     "末日战线_判据_页闸": "^活动探索$",
     "末日战线_判据二次_页闸": "^活动探索$",
     "末日战线_页闸": "^暴虐$",
-    "末日战线_已击败_再判闸": "^任务奖励$",
+    "末日战线_已击败_再判闸": "任务奖励",
     "末日战线_战前页_闸": "^第1战队$",
     "末日战线_战后判据_闸": "^战斗结束$",
-    "末日战线_领取再判闸": "^任务奖励$",
+    "末日战线_领取再判闸": "任务奖励",
 }
 
 # 本轮新造的失败节点（必须带「未认到 … 拒绝盲点」口径的中文 reason）
@@ -222,8 +222,11 @@ class MorizhanxianGateTests(unittest.TestCase):
                     self.assertIn(rec, REAL_RECOGNITIONS, gate)
                     self.assertTrue(node.get("expected"), gate)
                     for pattern in node["expected"]:
-                        # 锚定式，避免长文案里误命中
-                        self.assertTrue(pattern.startswith("^") and pattern.endswith("$"), pattern)
+                        # 除「任务奖励」闸外（2026-12-06 实机误识为「显任务奖励」，改为子串匹配），其余保持锚定式避免长文案误命中
+                        if gate in ("末日战线_已击败_再判闸", "末日战线_领取再判闸"):
+                            self.assertEqual(pattern, "任务奖励", pattern)
+                        else:
+                            self.assertTrue(pattern.startswith("^") and pattern.endswith("$"), pattern)
                     self.assertNotEqual(list(node.get("roi") or []), FULL_SCREEN_ROI, gate)
                 anchor = GATE_ANCHORS.get(gate)
                 if anchor:

@@ -29,8 +29,8 @@
 
 ## 使用方式
 
-0. 从 [Releases](https://github.com/GJQ1024/MaaCrossCoreX/releases) 下载 Windows 完整包（当前正式版为 **v1.0.12**，以 Releases 最新 tag 为准）：
-   `MaaCrossCoreX-win-x64-v1.0.12.zip`
+0. 从 [Releases](https://github.com/GJQ1024/MaaCrossCoreX/releases) 下载 Windows 完整包（当前正式版为 **v1.0.14**，以 Releases 最新 tag 为准）：
+   `MaaCrossCoreX-win-x64-v1.0.14.zip`
    **解压即用，无需再手动合并壳**：包内已内置 MFAAvalonia / MaaCrossCoreX 桌面壳、便携 Python（`python/`）、离线依赖（`deps/`）与完整资源。
    Releases 同时提供独立资源热更新包（`resource-pack-latest`）与全场景应用内原地升级 / 增量补丁包（`update-manifest.json`，支持 v1.0.10+ 壳在设置页一键检查更新与原地升级，并自动保护本地 `config/` 配置与统计数据）。
 1. 解压压缩包（勿直接解压到盘符根目录如 `E:\`，请放入子文件夹如 `E:\MaaCrossCoreX\`）。

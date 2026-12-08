@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from datetime import date, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -372,17 +373,53 @@ def test_week_done_uses_only_current_selected_items():
             assert result is not None and result.detail["items"] == ["数据协议（10）"]
 
 
-def test_purchase_is_marked_only_after_reward_confirmation():
+def test_week_boundary_uses_monday_0300():
+    """周一 03:00 为周界：02:59 仍算上周（2026-W48），03:00 起算本周（2026-W49）。"""
+    before = datetime(2026, 11, 30, 2, 59)
+    at_boundary = datetime(2026, 11, 30, 3, 0)
+    assert alien_shop_marker.current_week(before) == "2026-W48"
+    assert alien_shop_marker.this_monday(before) == date(2026, 11, 23)
+    assert alien_shop_marker.current_week(at_boundary) == "2026-W49"
+    assert alien_shop_marker.this_monday(at_boundary) == date(2026, 11, 30)
+
+
+def test_purchase_confirmation_closes_popup_without_premature_mark():
+    # 2026-12-06：部分购买不应提前标记本周完成，改由下一轮货架售罄判定落标记
     alien_shop_marker._PENDING_PURCHASES.clear()
     alien_shop_marker.remember_pending_purchase(91, "进化之息")
     clicks = []
     controller = SimpleNamespace(post_click=lambda x, y: SimpleNamespace(wait=lambda: clicks.append((x, y))))
     context = SimpleNamespace(tasker=SimpleNamespace(controller=controller))
     with patch.object(alien_shop_marker, "mark_item", return_value=True) as mocked:
-        assert alien_shop_marker.AlienShopConfirmPurchase().run(context, argv(task_id=91))
-    mocked.assert_called_once_with("进化之息", None)
+        assert alien_shop_marker.AlienShopConfirmPurchase().run(context, argv(task_id=91)) is True
+    mocked.assert_not_called()
     assert clicks == [(140, 115)]
     assert 91 not in alien_shop_marker._PENDING_PURCHASES
+
+
+def test_partial_purchase_then_soldout_marks_only_on_soldout():
+    """部分购买弹窗确认不落周标记；下一轮重扫货架见到「售罄」才落标记。"""
+    reset_dispatch_state()
+    alien_shop_marker._PENDING_PURCHASES.clear()
+    alien_shop_marker.remember_pending_purchase(92, "进化之息")
+    clicks = []
+    controller = SimpleNamespace(post_click=lambda x, y: SimpleNamespace(wait=lambda: clicks.append((x, y))))
+    confirm_ctx = SimpleNamespace(tasker=SimpleNamespace(controller=controller))
+    soldout_results = [item("进化之息", (100, 300, 80, 25)), item("售罄", (105, 340, 60, 25))]
+    with (
+        patch.object(alien_shop_marker, "mark_item", return_value=True) as marked,
+        patch.object(alien_shop_marker, "actionable_missing", return_value=["进化之息"]),
+        patch.object(alien_shop, "_ocr", return_value=soldout_results),
+        patch.object(alien_shop_dispatch, "pick_direction", return_value=None),
+    ):
+        assert alien_shop_marker.AlienShopConfirmPurchase().run(confirm_ctx, argv(task_id=92)) is True
+        assert marked.call_count == 0
+        assert clicks == [(140, 115)]
+        assert 92 not in alien_shop_marker._PENDING_PURCHASES
+
+        assert alien_shop_dispatch.AlienShopDispatch().run(fake_context(), argv(task_id=92)) is True
+        marked.assert_called_once_with("进化之息", None)
+    assert alien_shop_dispatch._OUTCOME[92] == "done"
 
 
 def test_state_markers_never_return_zero_box():

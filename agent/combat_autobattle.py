@@ -137,7 +137,7 @@ SETTLE_NODE = "战斗_结算页判读"
 SETTLE_THRESHOLD = 0.6
 SETTLE_ROIS = (
     ("victory", ("战斗胜利",), (13, 13, 400, 147)),
-    ("defeat", ("战斗失败",), (42, 39, 332, 92)),
+    ("defeat", ("战斗失败", "战斗实败"), (42, 39, 332, 92)),
 )
 
 # 战斗 HUD 首次出现（time.monotonic）；供 arena_pipeline 的 60s 看门狗起算。

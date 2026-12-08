@@ -147,7 +147,7 @@ def test_pipeline_exposes_required_control_flow_branches():
         "竞技场_决策完成刷新归零", "竞技场_结算奖励", "竞技场_结算失败",
         "竞技场_关闭结算失败", "竞技场_结算超时", "ArenaDefeat",
     ))
-    assert recognition_param(arena["ArenaDefeat"], "expected") == ["战斗失败"]
+    assert recognition_param(arena["ArenaDefeat"], "expected") == ["战斗失败", "战斗实败"]
     assert custom_action_param(arena["竞技场_结算失败"]) == {
         "operation": "mark_result", "result": "failure",
     }

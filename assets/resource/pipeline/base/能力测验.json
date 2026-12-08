@@ -1,0 +1,848 @@
+{
+    "能力测验": {
+        "recognition": "DirectHit",
+        "action": "DoNothing",
+        "max_hit": 5,
+        "next": [
+            "[JumpBack]能力测验_轮次配置",
+            "能力测验_预设就绪检查",
+            "能力测验_需先读第1战队"
+        ],
+        "on_error": [
+            "能力测验_入口_未确认"
+        ],
+        "next_doc": "入口 2：主任务入口（entry 节点）。先执行能力测验_轮次配置初始化挑战次数，再检查本地预设是否就绪（ability_test_preset_ready）；就绪则直接进能力测验导航，未就绪（first_team 或槽位为空）则先去第1战队读取并缓存后再进能力测验。"
+    },
+    "能力测验_轮次配置": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "ability_test_init_runs",
+        "custom_action_param": {
+            "count": "1"
+        },
+        "max_hit": 1,
+        "next": [],
+        "on_error": [
+            "能力测验_入口_未确认"
+        ],
+        "next_doc": "读取界面「挑战次数」（由 interface option 能力测验_挑战次数 覆写 count），初始化轮次计数器。"
+    },
+    "能力测验_预设就绪检查": {
+        "recognition": "Custom",
+        "custom_recognition": "team_preset_ready",
+        "custom_recognition_param": {
+            "team_source": "preset_1"
+        },
+        "action": "DoNothing",
+        "next": [
+            "能力测验_入口闸"
+        ],
+        "on_error": [
+            "能力测验_入口_未确认"
+        ],
+        "next_doc": "命中表示本地 preset_1/2/3 已就绪，直接进入能力测验导航；team_source 由 interface option 能力测验_编队来源 覆写。"
+    },
+    "能力测验_需先读第1战队": {
+        "recognition": "DirectHit",
+        "action": "DoNothing",
+        "next": [
+            "通用_读取第1战队并缓存_入口闸"
+        ],
+        "on_error": [
+            "能力测验_入口_未确认"
+        ],
+        "next_doc": "当预设未就绪或选择「每次读取第1战队」时走此分支：复用 通用-编队预设.json 前往「第1战队」读取阵容并缓存。"
+    },
+    "能力测验_入口闸": {
+        "recognition": "Or",
+        "any_of": [
+            "能力测验_编队页确认",
+            "能力测验_查看增益",
+            "能力测验_增益三选一",
+            "能力测验_地图轮询闸",
+            "能力测验_主界面_开始战斗",
+            "能力测验_已在实战预演页",
+            "能力测验_已在活动探索页",
+            "能力测验_首页出击"
+        ],
+        "action": "DoNothing",
+        "timeout": 10000,
+        "pre_wait_freezes": {
+            "time": 800,
+            "threshold": 0.95
+        },
+        "next": [
+            "能力测验_编队页确认",
+            "能力测验_查看增益",
+            "能力测验_增益三选一",
+            "能力测验_地图轮询闸",
+            "能力测验_主界面_开始战斗",
+            "能力测验_已在实战预演页",
+            "能力测验_已在活动探索页",
+            "能力测验_首页出击",
+            "[JumpBack]子任务_进入首页"
+        ],
+        "on_error": [
+            "能力测验_入口_未确认"
+        ],
+        "next_doc": "入口导航页闸：识别当前在常规测试地图 / 能力测验主界面 / 实战预演页 / 活动探索页 / 游戏主界面，任一命中转入对应节点。"
+    },
+    "能力测验_首页出击": {
+        "recognition": "TemplateMatch",
+        "template": "StartUp/chuji_core.png",
+        "roi": [
+            1094,
+            539,
+            176,
+            175
+        ],
+        "action": "Click",
+        "post_delay": 2000,
+        "next": [
+            "能力测验_出击页_活动探索"
+        ],
+        "on_error": [
+            "能力测验_入口_未确认"
+        ]
+    },
+    "能力测验_出击页_活动探索": {
+        "recognition": "OCR",
+        "expected": [
+            "活动探索"
+        ],
+        "roi": [
+            540,
+            98,
+            215,
+            95
+        ],
+        "threshold": 0.2,
+        "action": "Click",
+        "post_delay": 2200,
+        "next": [
+            "能力测验_已在活动探索页"
+        ],
+        "on_error": [
+            "能力测验_入口_未确认"
+        ]
+    },
+    "能力测验_已在活动探索页": {
+        "recognition": "TemplateMatch",
+        "template": "活动/活动探索_标题.png",
+        "roi": [
+            540,
+            60,
+            300,
+            80
+        ],
+        "threshold": 0.9,
+        "action": "DoNothing",
+        "next": [
+            "能力测验_活动探索_实战预演",
+            "能力测验_活动探索_右滑找卡"
+        ],
+        "on_error": [
+            "能力测验_入口_未确认"
+        ]
+    },
+    "能力测验_活动探索_实战预演": {
+        "recognition": "OCR",
+        "expected": [
+            "实战预演"
+        ],
+        "roi": [
+            0,
+            175,
+            1280,
+            460
+        ],
+        "threshold": 0.2,
+        "pre_wait_freezes": {
+            "time": 800,
+            "threshold": 0.95
+        },
+        "action": "Click",
+        "post_delay": 2200,
+        "next": [
+            "能力测验_已在实战预演页"
+        ],
+        "on_error": [
+            "能力测验_入口_未确认"
+        ]
+    },
+    "能力测验_活动探索_右滑找卡": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "ui_swipe",
+        "custom_action_param": {
+            "preset": "slow_left"
+        },
+        "post_delay": 800,
+        "max_hit": 2,
+        "next": [
+            "能力测验_活动探索_实战预演"
+        ],
+        "on_error": [
+            "能力测验_入口_未确认"
+        ]
+    },
+    "能力测验_已在实战预演页": {
+        "recognition": "OCR",
+        "expected": [
+            "能力测验"
+        ],
+        "roi": [
+            200,
+            100,
+            900,
+            500
+        ],
+        "threshold": 0.2,
+        "pre_wait_freezes": {
+            "time": 800,
+            "threshold": 0.95
+        },
+        "action": "Click",
+        "post_delay": 2000,
+        "next": [
+            "能力测验_主界面_开始战斗",
+            "能力测验_编队页确认",
+            "能力测验_查看增益",
+            "能力测验_增益三选一",
+            "能力测验_地图_点NONE槽",
+            "能力测验_地图轮询闸"
+        ],
+        "on_error": [
+            "能力测验_入口_未确认"
+        ],
+        "next_doc": "在实战预演页识别并点击「能力测验」(637,204 一带)。"
+    },
+    "能力测验_主界面_开始战斗": {
+        "recognition": "OCR",
+        "expected": [
+            "开始战斗"
+        ],
+        "roi": [
+            600,
+            400,
+            320,
+            120
+        ],
+        "threshold": 0.2,
+        "pre_wait_freezes": {
+            "time": 800,
+            "threshold": 0.95
+        },
+        "action": "Custom",
+        "custom_action": "ability_test_begin_round",
+        "post_delay": 1500,
+        "next": [
+            "能力测验_开局抽屉_确定",
+            "能力测验_查看增益",
+            "能力测验_增益三选一",
+            "能力测验_地图_点NONE槽",
+            "能力测验_地图轮询闸"
+        ],
+        "on_error": [
+            "能力测验_入口_未确认"
+        ],
+        "next_doc": "能力测验主界面「常规测试」的「开始战斗」(686,451,163,32)。"
+    },
+    "能力测验_开局抽屉_确定": {
+        "recognition": "OCR",
+        "expected": [
+            "确定"
+        ],
+        "roi": [
+            900,
+            520,
+            340,
+            160
+        ],
+        "threshold": 0.2,
+        "pre_wait_freezes": {
+            "time": 600,
+            "threshold": 0.95
+        },
+        "action": "Click",
+        "post_delay": 1800,
+        "next": [
+            "能力测验_查看增益",
+            "能力测验_增益三选一",
+            "能力测验_地图_点NONE槽",
+            "能力测验_地图轮询闸"
+        ],
+        "on_error": [
+            "能力测验_入口_未确认"
+        ],
+        "next_doc": "右侧抽屉「确定」(1066,603)。"
+    },
+    "能力测验_增益三选一": {
+        "recognition": "OCR",
+        "expected": [
+            "查看增益",
+            "选择增益",
+            "增益商店"
+        ],
+        "roi": [
+            200,
+            40,
+            1000,
+            620
+        ],
+        "threshold": 0.2,
+        "pre_wait_freezes": {
+            "time": 800,
+            "threshold": 0.95
+        },
+        "action": "Custom",
+        "custom_action": "ability_test_pick_buff",
+        "post_delay": 1500,
+        "next": [
+            "能力测验_编队页确认",
+            "能力测验_地图_点NONE槽",
+            "能力测验_地图轮询闸",
+            "能力测验_存档保存"
+        ],
+        "on_error": [
+            "能力测验_入口_未确认"
+        ]
+    },
+    "能力测验_地图_点NONE槽": {
+        "recognition": "OCR",
+        "expected": [
+            "NONE"
+        ],
+        "roi": [
+            120,
+            580,
+            260,
+            130
+        ],
+        "threshold": 0.2,
+        "pre_wait_freezes": {
+            "time": 800,
+            "threshold": 0.95
+        },
+        "action": "Click",
+        "post_delay": 1800,
+        "next": [
+            "能力测验_编队页确认"
+        ],
+        "on_error": [
+            "能力测验_入口_未确认"
+        ],
+        "next_doc": "常规测试地图底部第 1 个 NONE 槽 (220,655 一带)，点击进入「能力测验小队」编队页。"
+    },
+    "能力测验_编队页确认": {
+        "recognition": "And",
+        "all_of": [
+            {
+                "recognition": "OCR",
+                "expected": [
+                    "能力测验小队"
+                ],
+                "roi": [
+                    0,
+                    0,
+                    500,
+                    160
+                ],
+                "threshold": 0.2
+            },
+            {
+                "recognition": "OCR",
+                "expected": [
+                    "清空队伍"
+                ],
+                "roi": [
+                    47,
+                    544,
+                    87,
+                    80
+                ],
+                "threshold": 0.7
+            }
+        ],
+        "pre_wait_freezes": {
+            "time": 800,
+            "threshold": 0.95
+        },
+        "action": "DoNothing",
+        "next": [
+            "能力测验_自动编队"
+        ],
+        "on_error": [
+            "能力测验_入口_未确认"
+        ],
+        "next_doc": "双重确认「能力测验小队」+「清空队伍」，通过后调用 ability_test_apply_team。"
+    },
+    "能力测验_自动编队": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "ability_test_apply_team",
+        "custom_action_param": {
+            "team_source": "preset_1"
+        },
+        "timeout": 120000,
+        "post_delay": 1500,
+        "next": [
+            "能力测验_地图轮询闸"
+        ],
+        "on_error": [
+            "能力测验_入口_未确认"
+        ]
+    },
+    "能力测验_地图轮询闸": {
+        "recognition": "Or",
+        "any_of": [
+            "能力测验_编队页确认",
+            "能力测验_地图_存在NONE槽",
+            "能力测验_地图_可打节点",
+            "能力测验_增益三选一",
+            "能力测验_进度结算",
+            "能力测验_查看增益",
+            "能力测验_存档保存",
+            "能力测验_回到测验hub"
+        ],
+        "action": "DoNothing",
+        "timeout": 15000,
+        "pre_wait_freezes": {
+            "time": 800,
+            "threshold": 0.95
+        },
+        "next": [
+            "能力测验_编队页确认",
+            "能力测验_地图_存在NONE槽",
+            "能力测验_地图_可打节点",
+            "能力测验_增益三选一",
+            "能力测验_进度结算",
+            "能力测验_查看增益",
+            "能力测验_存档保存",
+            "能力测验_回到测验hub"
+        ],
+        "on_error": [
+            "能力测验_异常恢复"
+        ],
+        "next_doc": "推图循环总闸：若仍有 NONE 槽先编队；否则识别地图节点并调用 ability_test_select_node；遇到增益/结算/查看增益/存档保存分流处理；无节点可打时安全退出。"
+    },
+    "能力测验_地图_存在NONE槽": {
+        "recognition": "OCR",
+        "expected": [
+            "NONE"
+        ],
+        "roi": [
+            120,
+            580,
+            260,
+            130
+        ],
+        "threshold": 0.2,
+        "action": "Click",
+        "post_delay": 1800,
+        "next": [
+            "能力测验_编队页确认"
+        ]
+    },
+    "能力测验_地图_可打节点": {
+        "recognition": "And",
+        "all_of": [
+            {
+                "recognition": "OCR",
+                "expected": [
+                    "放弃"
+                ],
+                "roi": [
+                    1100,
+                    80,
+                    160,
+                    80
+                ],
+                "threshold": 0.2
+            },
+            {
+                "recognition": "OCR",
+                "expected": [
+                    "\\d+"
+                ],
+                "roi": [
+                    150,
+                    180,
+                    1130,
+                    300
+                ],
+                "threshold": 0.2
+            }
+        ],
+        "action": "Custom",
+        "custom_action": "ability_test_select_node",
+        "post_delay": 1000,
+        "next": [
+            "能力测验_节点抽屉_确定"
+        ],
+        "on_error": [
+            "能力测验_安全退出"
+        ],
+        "next_doc": "双重确认右上角「放弃」[1100,80,160,80] 与常规测试地图页可打数字节点，防止非地图页数字误命中。"
+    },
+    "能力测验_节点抽屉_确定": {
+        "recognition": "OCR",
+        "expected": [
+            "确定"
+        ],
+        "roi": [
+            880,
+            480,
+            400,
+            240
+        ],
+        "threshold": 0.2,
+        "pre_wait_freezes": {
+            "time": 600,
+            "threshold": 0.95
+        },
+        "action": "Click",
+        "post_delay": 2000,
+        "timeout": 600000,
+        "next": [
+            "能力测验_进度结算",
+            "能力测验_查看增益",
+            "能力测验_增益三选一",
+            "能力测验_存档保存",
+            "能力测验_回到测验hub",
+            "能力测验_等待战斗结果"
+        ],
+        "on_error": [
+            "能力测验_异常恢复"
+        ]
+    },
+    "能力测验_等待战斗结果": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "ability_test_wait_battle",
+        "timeout": 620000,
+        "next": [
+            "能力测验_异常恢复"
+        ],
+        "on_error": [
+            "能力测验_异常恢复"
+        ],
+        "next_doc": "战斗进行中等待：由 ability_test_wait_battle 检测战后界面或静止超时重启恢复，结束后进入能力测验_异常恢复统一分流。"
+    },
+    "能力测验_进度结算": {
+        "recognition": "OCR",
+        "expected": [
+            "进度结算",
+            "累计积分"
+        ],
+        "roi": [
+            20,
+            20,
+            480,
+            260
+        ],
+        "threshold": 0.2,
+        "pre_wait_freezes": {
+            "time": 800,
+            "threshold": 0.95
+        },
+        "action": "Custom",
+        "custom_action": "ability_test_record_settlement",
+        "post_delay": 1500,
+        "next": [
+            "能力测验_进度结算",
+            "能力测验_查看增益",
+            "能力测验_增益三选一",
+            "能力测验_存档保存",
+            "能力测验_地图轮询闸",
+            "能力测验_回到测验hub"
+        ]
+    },
+    "能力测验_查看增益": {
+        "recognition": "OCR",
+        "expected": [
+            "查看增益"
+        ],
+        "roi": [
+            200,
+            40,
+            1080,
+            620
+        ],
+        "threshold": 0.2,
+        "pre_wait_freezes": {
+            "time": 800,
+            "threshold": 0.95
+        },
+        "action": "Custom",
+        "custom_action": "ability_test_pick_buff",
+        "post_delay": 1500,
+        "next": [
+            "能力测验_编队页确认",
+            "能力测验_存档保存",
+            "能力测验_地图轮询闸",
+            "能力测验_回到测验hub"
+        ]
+    },
+    "能力测验_存档保存": {
+        "recognition": "And",
+        "all_of": [
+            {
+                "recognition": "OCR",
+                "expected": [
+                    "存档保存"
+                ],
+                "roi": [
+                    20,
+                    80,
+                    240,
+                    80
+                ],
+                "threshold": 0.2
+            },
+            {
+                "recognition": "OCR",
+                "expected": [
+                    "离开",
+                    "保存"
+                ],
+                "roi": [
+                    1150,
+                    430,
+                    130,
+                    230
+                ],
+                "threshold": 0.2
+            }
+        ],
+        "pre_wait_freezes": {
+            "time": 800,
+            "threshold": 0.95
+        },
+        "action": "Custom",
+        "custom_action": "ability_test_mark_cleared",
+        "next": [
+            "能力测验_存档保存_决策"
+        ],
+        "next_doc": "双重确认左上角「存档保存」与右下角「离开/保存」按钮，标记本轮通关并进入用户选项决策。"
+    },
+    "能力测验_存档保存_决策": {
+        "recognition": "DirectHit",
+        "action": "DoNothing",
+        "next": [
+            "能力测验_存档保存_离开"
+        ],
+        "next_doc": "由 interface.json 选项「能力测验_通关保存存档」覆盖 next：默认「离开」，可选「保存」。"
+    },
+    "能力测验_存档保存_离开": {
+        "recognition": "OCR",
+        "expected": [
+            "离开"
+        ],
+        "roi": [
+            1150,
+            430,
+            130,
+            130
+        ],
+        "threshold": 0.2,
+        "action": "Click",
+        "target_offset": [
+            0,
+            -25,
+            0,
+            0
+        ],
+        "post_delay": 1500,
+        "next": [
+            "能力测验_存档保存_离开确认",
+            "能力测验_回到测验hub",
+            "能力测验_进度结算",
+            "能力测验_存档保存"
+        ]
+    },
+    "能力测验_存档保存_离开确认": {
+        "recognition": "OCR",
+        "expected": [
+            "确定",
+            "确认"
+        ],
+        "roi": [
+            500,
+            380,
+            480,
+            220
+        ],
+        "threshold": 0.2,
+        "action": "Click",
+        "post_delay": 1500,
+        "next": [
+            "能力测验_回到测验hub",
+            "能力测验_进度结算"
+        ]
+    },
+    "能力测验_存档保存_保存": {
+        "recognition": "OCR",
+        "expected": [
+            "保存"
+        ],
+        "roi": [
+            1150,
+            540,
+            130,
+            130
+        ],
+        "threshold": 0.2,
+        "action": "Custom",
+        "custom_action": "ability_test_save_empty_slot",
+        "post_delay": 1500,
+        "next": [
+            "能力测验_存档保存_保存确认",
+            "能力测验_回到测验hub",
+            "能力测验_进度结算",
+            "能力测验_存档保存"
+        ]
+    },
+    "能力测验_存档保存_保存确认": {
+        "recognition": "OCR",
+        "expected": [
+            "确定",
+            "确认"
+        ],
+        "roi": [
+            500,
+            380,
+            480,
+            220
+        ],
+        "threshold": 0.2,
+        "action": "Click",
+        "post_delay": 1500,
+        "next": [
+            "能力测验_回到测验hub",
+            "能力测验_进度结算"
+        ]
+    },
+    "能力测验_回到测验hub": {
+        "recognition": "And",
+        "all_of": [
+            {
+                "recognition": "OCR",
+                "expected": [
+                    "常规测试"
+                ],
+                "roi": [
+                    400,
+                    340,
+                    300,
+                    120
+                ],
+                "threshold": 0.2
+            },
+            {
+                "recognition": "OCR",
+                "expected": [
+                    "极限测试"
+                ],
+                "roi": [
+                    950,
+                    330,
+                    260,
+                    120
+                ],
+                "threshold": 0.2
+            }
+        ],
+        "pre_wait_freezes": {
+            "time": 800,
+            "threshold": 0.95
+        },
+        "action": "DoNothing",
+        "next": [
+            "能力测验_轮次完成_继续",
+            "能力测验_安全退出"
+        ],
+        "next_doc": "双重确认当前已回到「能力测验」hub（同时可见「常规测试」与「极限测试」），汇报战果并决定继续下一轮或安全退出。"
+    },
+    "能力测验_轮次完成_继续": {
+        "recognition": "Custom",
+        "custom_recognition": "ability_test_next_round",
+        "action": "DoNothing",
+        "next": [
+            "能力测验_主界面_开始战斗"
+        ],
+        "on_error": [
+            "能力测验_入口_未确认"
+        ],
+        "next_doc": "汇报本轮战果；若未达到目标挑战次数则返回区域触发在 hub 直接开始下一轮，否则返回 None 落到安全退出。"
+    },
+    "能力测验_异常恢复": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "ability_test_recover_screen",
+        "timeout": 60000,
+        "next": [
+            "能力测验_异常恢复_分流"
+        ],
+        "on_error": [
+            "能力测验_入口_未确认"
+        ],
+        "next_doc": "战斗等待结束或地图/抽屉异常时调用 ability_test_recover_screen 恢复至已知界面，再交由 Or 节点分流。"
+    },
+    "能力测验_异常恢复_分流": {
+        "recognition": "Or",
+        "any_of": [
+            "能力测验_进度结算",
+            "能力测验_查看增益",
+            "能力测验_增益三选一",
+            "能力测验_存档保存",
+            "能力测验_回到测验hub",
+            "能力测验_入口闸"
+        ],
+        "action": "DoNothing",
+        "timeout": 15000,
+        "next": [
+            "能力测验_进度结算",
+            "能力测验_查看增益",
+            "能力测验_增益三选一",
+            "能力测验_存档保存",
+            "能力测验_回到测验hub",
+            "能力测验_入口闸"
+        ],
+        "on_error": [
+            "能力测验_入口_未确认"
+        ],
+        "next_doc": "异常恢复后的 Or 分流网关：优先承接战后结算/增益/存档/hub，否则回到能力测验_入口闸重新导航。"
+    },
+    "能力测验_安全退出": {
+        "recognition": "DirectHit",
+        "action": "DoNothing",
+        "next": [
+            "通用_回主界面并结束"
+        ],
+        "next_doc": "无节点可打或已通关回 hub 时安全退出回主界面。"
+    },
+    "能力测验_入口_未确认": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "ability_test_report_abort",
+        "next": [
+            "能力测验_入口_未确认_失败"
+        ],
+        "on_error": [],
+        "next_doc": "先汇报异常中止通知，再落到 task_fail 终态节点。"
+    },
+    "能力测验_入口_未确认_失败": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "task_fail",
+        "custom_action_param": {
+            "reason": "能力测验：入口导航或编队/战斗环节未确认，已中止并回主界面",
+            "cleanup_entry": "通用_回主界面并结束"
+        },
+        "timeout": 10000,
+        "next": [],
+        "on_error": [],
+        "next_doc": "task_fail 终态节点：next/on_error 必须为空数组。"
+    }
+}

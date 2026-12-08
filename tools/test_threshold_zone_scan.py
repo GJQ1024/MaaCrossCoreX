@@ -563,7 +563,7 @@ class RecognitionFrozenTests(unittest.TestCase):
         reco = _reco(CARD)
         self.assertEqual(reco.get("type"), "OCR")
         self.assertEqual(reco.get("roi"), [0, 175, 1280, 420])
-        self.assertEqual(reco.get("expected"), ["巨蟹座", "阀限禁区", "阈限禁区", "阔限禁区"])
+        self.assertEqual(reco.get("expected"), ["阀限禁区", "阈限禁区", "阔限禁区"])
         self.assertEqual(reco.get("threshold"), 0.2)
         self.assertEqual(node.get("pre_wait_freezes"), {"time": 800, "threshold": 0.95})
         self.assertEqual(node.get("action"), {"type": "Click"})
