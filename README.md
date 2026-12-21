@@ -29,8 +29,8 @@
 
 ## 使用方式
 
-0. 从 [Releases](https://github.com/GJQ1024/MaaCrossCoreX/releases) 下载 Windows 完整包（当前正式版为 **v1.0.17**，以 Releases 最新 tag 为准）：
-   `MaaCrossCoreX-win-x64-v1.0.17.zip`
+0. 从 [Releases](https://github.com/GJQ1024/MaaCrossCoreX/releases) 下载 Windows 完整包（当前正式版为 **v1.0.18**，以 Releases 最新 tag 为准）：
+   `MaaCrossCoreX-win-x64-v1.0.18.zip`
    **解压即用，无需再手动合并壳**：包内已内置 MFAAvalonia / MaaCrossCoreX 桌面壳、便携 Python（`python/`）、离线依赖（`deps/`）与完整资源。
    Releases 同时提供独立资源热更新包（`resource-pack-latest`）与全场景应用内原地升级 / 增量补丁包（`update-manifest.json`，支持 v1.0.10+ 壳在设置页一键检查更新与原地升级，并自动保护本地 `config/` 配置与统计数据）。
 1. 解压压缩包（勿直接解压到盘符根目录如 `E:\`，请放入子文件夹如 `E:\MaaCrossCoreX\`）。
@@ -58,7 +58,7 @@
 ## 功能说明
 
 > [!NOTE]
-> 当前 `assets/interface.json` 注册 **32** 条任务。下列任务多来自 MCCA 迁移（见上文致谢），实机表现以勾选任务为准。
+> 当前 `assets/interface.json` 注册 **27** 条任务。下列任务多来自 MCCA 迁移（见上文致谢），实机表现以勾选任务为准。
 
 | 任务 | 说明 |
 |------|------|
@@ -66,15 +66,15 @@
 | 关闭游戏 | 收尾退出 |
 | 多账号切换 | `scripts/account_switch.py` + `agent/account_switch_action.py`；账号表在 `sandbox/accounts.txt`（本机生成，不入库） |
 | 新手教程 | 教程流程与状态迁移（`agent/tutorial_state.py`、`scripts/migrate_tutorial_state.py`） |
-| 商店购买_每日免费礼包 / 限时贸易所购买 / 异星灰域购买 / 罕见星尘区 / 角斗场兑换 / 镜像竞技兑换 | 补给站与各商店；可购条目由 `config/purchase_whitelist.json` 控制 |
+| 商店购买_补给站一站式 | 合并每日免费礼包、限时贸易所、异星灰域、罕见星尘区为统一补给站任务；可购条目由 `config/purchase_whitelist.json` 控制 |
 | 年终狂想曲 / 深塔计划 / 末日战线 / 阈限禁区 | 活动向任务（含 `agent/activity_pipeline.py`、`agent/kagawa_page.py`、`agent/doomsday_line.py` 等） |
 | 主线刷取 | 主线关卡循环刷取（`agent/mainstory_pipeline.py`、`assets/resource/pipeline/base/主线刷取.json`） |
 | 历战试炼 | 历战试炼流程与编队推进（`agent/lastwar_page.py`、`agent/lastwar_team.py`） |
 | 每日探索 | 入口 `出击任务列表` → `通用-出击选择` + `通用-扫荡`；option：关卡选择、扫荡次数（按体力 / 手动）。流程示意见 [每日探索流程示意](./docs/mpe/每日探索-现行Pipeline流程示意.json) |
 | 创生微粒刷取 | 每周超维跃升门票扫荡（`assets/resource/pipeline/base/创生微粒刷取.json`） |
 | 碎星虚影领奖 | 「碎星虚影」BOSS 领奖（`agent/weekly_run_counter.py`）；原《周本》任务已于 2026-11-26（P-227）整链物理删除 |
-| 竞技场 | `agent/arena_loop.py` / `arena_pipeline.py` |
-| 角斗场 | `agent/jdc_*` 随机模式与自选模式（复用编队预设）选角、配队、路线推进与结算收尾 |
+| 竞技场 | `agent/arena_loop.py` / `arena_pipeline.py`，正常收尾可选内置镜像竞技商店兑换 |
+| 角斗场 | `agent/jdc_*` 随机模式与自选模式（复用编队预设）选角、配队、路线推进、结算收尾与可选内置角斗场商店兑换 |
 | 芯片制造 / 芯片合成 / 芯片整理 | `agent/chip_*`：方案选择、合成、仓库整理；目标芯片在 `config/chip_target.json`（本机生成） |
 | 基建 / 基建换班 / 订单 | 收菜 / 换班 / 订单交付与订单好友；option：构建票档位、经验 / 星币订单等（`agent/infra_shift.py`、`infra_order.py`）；订单好友需配置 `config/orders_source.json` |
 | 领取奖励 | 邮箱、每日、通行证与免费礼包等（`agent/mail_claim.py`、`daily_chip_rewards.py`） |
@@ -87,13 +87,13 @@
 
 ## 已有功能
 
-* [x] 32 条任务的 task / option 定义（`assets/interface.json`）
+* [x] 27 条任务的 task / option 定义（`assets/interface.json`）
 * [x] 官服 / B 服资源路径（B 服见 `resource/bilibili`）
 * [x] 节点名汉化（原英文 entry 已改为中文）
 * [x] Agent：商店购买、基建、芯片、角斗场、活动、主线刷取、历战试炼、末日战线、邮箱领取、多账号切换、诊断导出
 * [x] MuMu pretask（`ensure_mumu.py` / `shutdown_mumu.py`）：按 `android_id` 认设备、不写死端口；0 台或 ≥2 台时停止而不自动挑选
 * [x] 启动前预检：设备绑定（`scripts/shell_device_binding.py`）+ 横屏校验（`scripts/pretask_landscape.py`）
-* [x] Windows 含壳完整包（`MaaCrossCoreX-win-x64-v1.0.17.zip`）+ 全场景应用内原地升级（`update-manifest.json`）+ 资源热更新包（`resource-pack-latest`）
+* [x] Windows 含壳完整包（`MaaCrossCoreX-win-x64-v1.0.18.zip`）+ 全场景应用内原地升级（`update-manifest.json`）+ 资源热更新包（`resource-pack-latest`）
 * [x] 任务记忆与 5 项资源统计（`agent/task_memory.py`、`agent/resource_stats.py`，按 UID 分文件写在 `config/` 下，本机生成）
 
 ## 待开发功能
@@ -113,10 +113,10 @@
 
 ```powershell
 # 模式 A：资源包（不含壳）
-python tools/install.py v1.0.17 win x86_64
+python tools/install.py v1.0.18 win x86_64
 
 # 模式 B：含壳完整包（按 GPL-3.0 分发）
-python tools/install.py v1.0.17 win x86_64 --with-shell --mfa-dir <壳目录>
+python tools/install.py v1.0.18 win x86_64 --with-shell --mfa-dir <壳目录>
 
 # 生成增量补丁与 update-manifest.json
 python tools/release/build_release_assets.py --help
