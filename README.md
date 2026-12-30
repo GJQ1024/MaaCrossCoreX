@@ -94,7 +94,7 @@
 * [x] Agent：商店购买、基建、芯片、角斗场、活动、主线刷取、历战试炼、双生试炼、末日战线、邮箱领取、多账号切换、诊断导出
 * [x] MuMu pretask（`ensure_mumu.py` / `shutdown_mumu.py`）：按 `android_id` 认设备、不写死端口；0 台或 ≥2 台时停止而不自动挑选
 * [x] PC 客户端（Win32）控制器：`interface.json` 新增「PC 客户端（Win32）」（UnityWndClass + 交错战线，FramePool 截图，鼠标用 AnchoredTouch 不抢前台/光标、键盘用 Seize），MuMu 预检仅对 ADB 控制器生效；已验证抓屏、OCR 识别与「启动游戏」任务链（标题页→主界面），其余任务与资源统计图标匹配未在 PC 端验证
-* [x] 活动「双生试炼」独立任务（历战试炼新版 + 走格子）：`resource/pipeline/base/双生试炼.json` + `agent/shuangsheng_page.py`，4 个选项（难度上限 / 连打场数 / 走格子上限 / 结束领取任务奖励）；实机验证 困难 1 场与地狱 2 场，普通档、连打 3/5 场、挑战档解锁、第 2 战队未验证
+* [x] 活动「双生试炼」独立任务（历战试炼新版 + 走格子）：`resource/pipeline/base/双生试炼.json` + `agent/shuangsheng_page.py`，4 个选项（难度上限 / 连打场数 / 走格子上限 / 结束领取任务奖励）；实机验证 困难 1 场、地狱 2 场、普通 1 场、困难连打 3 场（点敌格观察窗口假失败已修，P-299），连打 5 场、挑战档解锁、第 2 战队未验证
 * [x] 订单源转换器接口（`config/orders_source.json` 可选 `converter`）：stdout 每行 `UID|类型`，面板订单链接优先；真机整链（面板填腾讯文档链接→加好友→订单交付）未验证
 * [x] 任务列表执行优先级（壳）：右键任务→「执行优先级」（置顶/上移/下移/置底/取消），任务名前显示执行序号徽标 `#N`；仅写实例配置 `TaskItems`，不改面板顺序与 `interface.json`；右键菜单交互与重启保留未实机验证
 * [x] PC 客户端自动管理员权限启动：当前实例选中声明 `permission_required` 的控制器（PC 客户端 Win32）时，壳启动阶段自动以管理员身份重启；取消 UAC 时开始任务前提示点「重启」
