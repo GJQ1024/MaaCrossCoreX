@@ -29,8 +29,8 @@
 
 ## 使用方式
 
-0. 从 [Releases](https://github.com/GJQ1024/MaaCrossCoreX/releases) 下载 Windows 完整包（当前正式版为 **v1.2.6**，以 Releases 最新 tag 为准）：
-   `MaaCrossCoreX-win-x64-v1.2.6.zip`
+0. 从 [Releases](https://github.com/GJQ1024/MaaCrossCoreX/releases) 下载 Windows 完整包（当前正式版为 **v1.2.7**，以 Releases 最新 tag 为准）：
+   `MaaCrossCoreX-win-x64-v1.2.7.zip`
    **解压即用，无需再手动合并壳**：包内已内置 MFAAvalonia / MaaCrossCoreX 桌面壳、便携 Python（`python/`）、离线依赖（`deps/`）与完整资源。
    Releases 同时提供独立资源热更新包（`resource-pack-latest`）与全场景应用内原地升级 / 增量补丁包（`update-manifest.json`，支持 v1.0.10+ 壳在设置页一键检查更新与原地升级，并自动保护本地 `config/` 配置与统计数据）。
 1. 解压压缩包（勿直接解压到盘符根目录如 `E:\`，请放入子文件夹如 `E:\MaaCrossCoreX\`）。
@@ -94,13 +94,13 @@
 * [x] Agent：商店购买、基建、芯片、角斗场、活动、主线刷取、历战试炼、双生试炼、末日战线、邮箱领取、多账号切换、诊断导出
 * [x] MuMu pretask（`ensure_mumu.py` / `shutdown_mumu.py`）：按 `android_id` 认设备、不写死端口；0 台或 ≥2 台时停止而不自动挑选
 * [x] PC 客户端（Win32）控制器：`interface.json` 新增「PC 客户端（Win32）」（UnityWndClass + 交错战线，FramePool 截图，鼠标用 AnchoredTouch 不抢前台/光标、键盘用 Seize），MuMu 预检仅对 ADB 控制器生效；已验证抓屏、OCR 识别与「启动游戏」任务链（标题页→主界面），其余任务与资源统计图标匹配未在 PC 端验证
-* [x] 活动「双生试炼」独立任务（历战试炼新版 + 走格子）：`resource/pipeline/base/双生试炼.json` + `agent/shuangsheng_page.py`，4 个选项（难度上限 / 连打场数 / 走格子上限 / 结束领取任务奖励）；实机验证 困难 1 场、地狱 2 场、普通 1 场、困难连打 3 场（点敌格观察窗口假失败已修，P-299），连打 5 场、挑战档解锁、第 2 战队未验证
+* [x] 活动「双生试炼」独立任务（历战试炼新版 + 走格子 + 阵营任务换队）：`resource/pipeline/base/双生试炼.json` + `agent/shuangsheng_page.py` / `shuangsheng_faction.py` / `shuangsheng_reward.py`，8 个选项（难度上限 / 连打场数 / 走格子上限 / 结束领取任务奖励 / 阵营任务 / 可换人格子 / 单轮阵营上限 / 结束还原队伍）；流程为读一次面板记录全部未完成任务 → 全跑一遍 → 查漏补缺（最多 3 轮），开面板顺手点「一键领取」（金色占比 ≥0.30 才可领）；实机验证 困难 1 场、地狱 2 场、普通 1 场、困难连打 3 场、阵营任务换队→2 场战斗→查漏补缺→收尾还原 51210 5/5 整轮 PASS（P-307 修后 2027-01-02 13:52）；亮金一键领取、地狱/普通档阵营换队、连打 5 场、挑战档解锁、第 2 战队未验证
 * [x] 订单源转换器接口（`config/orders_source.json` 可选 `converter`）：stdout 每行 `UID|类型`，面板订单链接优先；真机整链（面板填腾讯文档链接→加好友→订单交付）未验证
 * [x] 任务列表执行优先级（壳）：右键任务→「执行优先级」（置顶/上移/下移/置底/取消），任务名前显示执行序号徽标 `#N`；仅写实例配置 `TaskItems`，不改面板顺序与 `interface.json`；右键菜单交互与重启保留未实机验证
 * [x] PC 客户端自动管理员权限启动：当前实例选中声明 `permission_required` 的控制器（PC 客户端 Win32）时，壳启动阶段自动以管理员身份重启；取消 UAC 时开始任务前提示点「重启」
 * [x] PC 客户端窗口分辨率预检：任务起跑前检测并自动把游戏窗口客户区调到 1280×720（DPI 感知、最小化/最大化还原、工作区不足退 16:9 最大、1px 边框漂移微调重试、管理员 WinError 5 提示；仅对 PC 客户端（Win32）生效）
 * [x] 启动前预检：设备绑定（`scripts/shell_device_binding.py`）+ 横屏校验（`scripts/pretask_landscape.py`）
-* [x] Windows 含壳完整包（`MaaCrossCoreX-win-x64-v1.2.6.zip`）+ 全场景应用内原地升级（`update-manifest.json`）+ 资源热更新包（`resource-pack-latest`）
+* [x] Windows 含壳完整包（`MaaCrossCoreX-win-x64-v1.2.7.zip`）+ 全场景应用内原地升级（`update-manifest.json`）+ 资源热更新包（`resource-pack-latest`）
 * [x] 任务记忆与 5 项资源统计（`agent/task_memory.py`、`agent/resource_stats.py`，按 UID 分文件写在 `config/` 下，本机生成）
 
 ## 待开发功能
@@ -120,10 +120,10 @@
 
 ```powershell
 # 模式 A：资源包（不含壳）
-python tools/install.py v1.2.6 win x86_64
+python tools/install.py v1.2.7 win x86_64
 
 # 模式 B：含壳完整包（按 GPL-3.0 分发）
-python tools/install.py v1.2.6 win x86_64 --with-shell --mfa-dir <壳目录>
+python tools/install.py v1.2.7 win x86_64 --with-shell --mfa-dir <壳目录>
 
 # 生成增量补丁与 update-manifest.json
 python tools/release/build_release_assets.py --help
